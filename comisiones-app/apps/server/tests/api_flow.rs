@@ -27,8 +27,16 @@ struct TestApp {
     schema: String,
 }
 
+fn load_dotenv() {
+    static LOAD_DOTENV: std::sync::Once = std::sync::Once::new();
+    LOAD_DOTENV.call_once(|| {
+        dotenvy::dotenv().ok();
+    });
+}
+
 impl TestApp {
     async fn boot() -> Self {
+        load_dotenv();
         let base_url = std::env::var("DATABASE_URL")
             .unwrap_or_else(|_| "postgres://postgres@127.0.0.1:5433/servitec".to_string());
         let schema = format!("servitec_test_{}", Uuid::new_v4().simple());

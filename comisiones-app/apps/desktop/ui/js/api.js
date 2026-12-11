@@ -16,6 +16,7 @@ export class ApiError extends Error {
 }
 
 let refreshInFlight = null;
+const REQUEST_TIMEOUT_MS = 15_000;
 
 function buildUrl(path, params) {
   const base = state.baseUrl.replace(/\/+$/, "");
@@ -96,21 +97,36 @@ async function request(path, options = {}) {
     finalHeaders["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
+  const controller = new AbortController();
+  const abortRequest = () => controller.abort(signal?.reason);
+  if (signal?.aborted) abortRequest();
+  else signal?.addEventListener("abort", abortRequest, { once: true });
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let response;
   try {
     response = await fetch(buildUrl(path, params), {
       method,
       headers: finalHeaders,
       body: payload,
-      signal,
+      signal: controller.signal,
     });
   } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) {
+      throw new ApiError(
+        "El servidor no respondió en 15 segundos. Verifique la conexión e inténtelo de nuevo.",
+        0,
+        "request_timeout",
+      );
+    }
     if (error?.name === "AbortError") throw error;
     throw new ApiError(
       "No se pudo conectar con el servidor. Verifique la dirección y que el servidor esté activo.",
       0,
       "network_error",
     );
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", abortRequest);
   }
   if (response.status === 401 && retry && !path.startsWith("/auth/")) {
     try {

@@ -330,7 +330,6 @@ function wireLogin() {
     setBusy(submit, true, "Iniciando sesión…");
     try {
       await api.login(username.value.trim(), password.value);
-      await loadCatalogs({ force: true });
       await enterApp();
     } catch (loginError) {
       error.textContent = loginError.message || "No se pudo iniciar sesión";
@@ -349,7 +348,6 @@ async function enterApp() {
   }
   try {
     await api.me();
-    await loadCatalogs();
     showApp();
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
