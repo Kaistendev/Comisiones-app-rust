@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>ServiTec · Gestión de comisiones</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="boot" class="boot">
+      <div class="boot-brand">
+        <span class="brand-mark brand-mark-lg">S</span>
+        <div>
+          <strong>ServiTec</strong>
+          <span>Gestión de comisiones</span>
+        </div>
+      </div>
+      <span class="spinner spinner-lg"></span>
+    </div>
+
+    <section id="login-view" class="login-view" hidden>
+      <div class="login-art">
+        <div class="login-art-inner">
+          <div class="login-brand">
+            <span class="brand-mark brand-mark-lg">S</span>
+            <div>
+              <strong>ServiTec</strong>
+              <span>Gestión de comisiones</span>
+            </div>
+          </div>
+          <h1>Control claro de cada servicio, pago y comisión.</h1>
+          <p>
+            Una plataforma para registrar la operación diaria, calcular comisiones con precisión
+            decimal y liquidar a los trabajadores con trazabilidad completa.
+          </p>
+          <ul class="login-points">
+            <li><span class="point-icon">01</span> Servicios y pagos en Bs y USD</li>
+            <li><span class="point-icon">02</span> Reparto 50 % empresa / 50 % trabajadores</li>
+            <li><span class="point-icon">03</span> Reportes, auditoría e importación desde Excel</li>
+          </ul>
+        </div>
+        <div class="login-art-footer">
+          <span class="status-dot"></span>
+          <span id="server-hint">Servidor local de ServiTec</span>
+        </div>
+      </div>
+
+      <div class="login-form-wrap">
+        <form id="login-form" class="login-card" autocomplete="on">
+          <div class="login-card-head">
+            <span class="eyebrow">Acceso al sistema</span>
+            <h2>Iniciar sesión</h2>
+            <p>Ingrese sus credenciales para continuar.</p>
+          </div>
+
+          <label class="field">
+            <span class="field-label">Usuario</span>
+            <span class="input-wrap">
+              <span class="input-icon" data-icon="customers"></span>
+              <input id="login-username" name="username" type="text" autocomplete="username" placeholder="admin" required />
+            </span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Contraseña</span>
+            <span class="input-wrap">
+              <span class="input-icon" data-icon="shield"></span>
+              <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required />
+              <button type="button" class="input-action" id="toggle-password" aria-label="Mostrar contraseña">Ver</button>
+            </span>
+          </label>
+
+          <div id="login-error" class="form-error" hidden></div>
+
+          <button type="submit" class="btn btn-primary btn-block btn-lg" id="login-submit">
+            Entrar a ServiTec
+          </button>
+
+          <details class="server-settings">
+            <summary><span data-icon="server"></span> Conexión al servidor</summary>
+            <label class="field">
+              <span class="field-label">Dirección de la API</span>
+              <input id="server-url" name="server_url" type="url" placeholder="http://127.0.0.1:8080/api/v1" spellcheck="false" />
+              <span class="field-help">Se guarda en este equipo. Ejemplo: http://192.168.1.10:8080/api/v1</span>
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" id="test-server">Probar conexión</button>
+            <span id="server-test-result" class="inline-result"></span>
+          </details>
+
+          <p class="login-footnote">ServiTec · Cliente de escritorio y servidor central</p>
+        </form>
+      </div>
+    </section>
+
+    <div id="app-view" class="app-view" hidden>
+      <div id="sidebar-scrim" class="sidebar-scrim"></div>
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-brand">
+          <span class="brand-mark">S</span>
+          <div>
+            <strong>ServiTec</strong>
+            <span>Comisiones</span>
+          </div>
+          <button type="button" class="icon-btn sidebar-close" id="sidebar-close" aria-label="Cerrar menú"></button>
+        </div>
+
+        <nav class="nav" id="nav" aria-label="Navegación principal"></nav>
+
+        <div class="sidebar-foot">
+          <div class="user-card" id="user-card">
+            <span class="avatar" id="user-avatar">A</span>
+            <div class="user-copy">
+              <strong id="user-name">Administrador</strong>
+              <span id="user-role">Administrador</span>
+            </div>
+            <button type="button" class="icon-btn" id="logout-button" title="Cerrar sesión" aria-label="Cerrar sesión"></button>
+          </div>
+          <span class="sidebar-version">ServiTec v0.1.0</span>
+        </div>
+      </aside>
+
+      <div class="main">
+        <header class="topbar">
+          <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-label="Abrir menú"></button>
+          <div class="topbar-copy">
+            <div class="breadcrumb" id="breadcrumb">ServiTec / Panel</div>
+            <h1 id="page-title">Panel general</h1>
+            <p id="page-subtitle"></p>
+          </div>
+          <div class="topbar-actions" id="page-actions"></div>
+        </header>
+        <main class="page" id="page-content" tabindex="-1"></main>
+      </div>
+    </div>
+
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    <div id="modal-root"></div>
+
+    <noscript>
+      <div class="noscript">ServiTec necesita JavaScript habilitado para funcionar.</div>
+    </noscript>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,44 @@
+[package]
+name = "servitec-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+servitec-contracts = { path = "../../crates/contracts" }
+servitec-money = { path = "../../crates/money" }
+argon2 = "0.5"
+axum = { version = "0.8", features = ["multipart"] }
+calamine = "0.26"
+chrono.workspace = true
+dotenvy = "0.15"
+hex = "0.4"
+jsonwebtoken = "9"
+rand = "0.8"
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio-rustls",
+    "postgres",
+    "uuid",
+    "chrono",
+    "rust_decimal",
+    "migrate",
+    "json",
+    "macros",
+] }
+thiserror.workspace = true
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "fs", "compression-gzip"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid.workspace = true
+zip = "=2.2.2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+serde_json.workspace = true
+tower = { version = "0.5", features = ["util"] }
