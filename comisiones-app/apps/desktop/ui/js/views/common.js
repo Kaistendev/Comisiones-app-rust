@@ -13,6 +13,7 @@ import {
   toast,
   toNumber,
   date,
+  toMinorUnits,
 } from "../ui.js";
 
 export function round2(value) {
@@ -201,7 +202,7 @@ export async function latestRateFor(currencyId) {
 }
 
 export function toCents(value) {
-  return Math.round(toNumber(value) * 100);
+  return toMinorUnits(value, 2);
 }
 
 export function cents(value) {

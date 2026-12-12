@@ -163,6 +163,7 @@ pub struct Customer {
     pub id: Uuid,
     pub name: String,
     pub customer_type: CustomerType,
+    pub identification_number: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
     pub address: Option<String>,
@@ -177,6 +178,7 @@ pub struct CreateCustomerRequest {
     pub name: String,
     #[serde(default = "default_customer_type")]
     pub customer_type: CustomerType,
+    pub identification_number: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
     pub address: Option<String>,
@@ -191,6 +193,7 @@ fn default_customer_type() -> CustomerType {
 pub struct UpdateCustomerRequest {
     pub name: Option<String>,
     pub customer_type: Option<CustomerType>,
+    pub identification_number: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
     pub address: Option<String>,

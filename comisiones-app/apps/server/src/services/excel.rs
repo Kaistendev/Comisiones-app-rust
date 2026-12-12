@@ -182,7 +182,7 @@ pub async fn confirm(
     let mut imported = 0i64;
     let mut skipped = 0i64;
     let mut errors = 0i64;
-    let mut customers_created = 0i64;
+    let customers_created = 0i64;
     let mut services_created = 0i64;
     let mut payments_created = 0i64;
     let mut result_rows = Vec::new();
@@ -245,7 +245,6 @@ pub async fn confirm(
             &mut tx,
             &customer_name,
             request.create_missing_customers,
-            &mut customers_created,
         )
         .await?
         {
@@ -839,7 +838,6 @@ async fn find_or_create_customer(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     name: &str,
     create_missing: bool,
-    created: &mut i64,
 ) -> ApiResult<Result<Uuid, String>> {
     let rows = sqlx::query_as::<_, (Uuid, String)>(
         "SELECT id, name FROM customers WHERE lower(trim(name)) = lower(trim($1))",
@@ -852,17 +850,12 @@ async fn find_or_create_customer(
         0 => {
             if !create_missing {
                 return Ok(Err(format!(
-                    "El cliente '{name}' no existe. Marque la opción de crear clientes faltantes"
+                    "El cliente '{name}' no existe. Regístrelo en Clientes indicando su cédula o RIF antes de importar"
                 )));
             }
-            let id: Uuid = sqlx::query_scalar(
-                "INSERT INTO customers (name, customer_type) VALUES ($1, 'person') RETURNING id",
-            )
-            .bind(name)
-            .fetch_one(&mut **tx)
-            .await?;
-            *created += 1;
-            Ok(Ok(id))
+            Ok(Err(format!(
+                "El cliente '{name}' no existe. No se puede crear sin cédula o RIF; regístrelo en Clientes antes de importar"
+            )))
         }
         _ => Ok(Err(format!(
             "Hay varios clientes con el nombre '{name}'; resuelva el duplicado antes de importar"

@@ -19,6 +19,8 @@ import {
   statusPill,
   toast,
   today,
+  multiplyMinorUnitsByRate,
+  divideMinorUnitsByRate,
 } from "../ui.js";
 import { reloadBalances } from "../catalogs.js";
 import { state, canFinance, canWrite } from "../state.js";
@@ -433,11 +435,12 @@ async function openForm(container) {
           <select name="currency_id" required>${currencyOptions(defaultCurrency)}</select>
         </label>
         <label class="field">
-          <span class="field-label">Tasa (unidades por 1 USD)</span>
+          <span class="field-label">Tasa (unidades de la moneda por 1 USD)</span>
           <span class="input-wrap">
-            <input type="number" name="exchange_rate" step="0.000001" min="0" placeholder="1" />
+            <input type="number" name="exchange_rate" step="0.0000000001" min="0" placeholder="1" />
             <button type="button" class="input-action" data-fetch-rate>Usar tasa actual</button>
           </span>
+          <span class="field-help">El total en la moneda elegida se actualiza al cambiar el monto o la tasa.</span>
         </label>
         <label class="field">
           <span class="field-label">Método de pago <span class="req">*</span></span>
@@ -470,7 +473,7 @@ async function openForm(container) {
           </div>
           <div class="summary-strip" style="margin-top:12px">
             <div class="summary-item"><span>Detalle USD</span><strong data-total-usd>—</strong></div>
-            <div class="summary-item"><span>Total a pagar</span><strong data-total-currency>—</strong></div>
+            <div class="summary-item"><span data-total-currency-label>Total a pagar</span><strong data-total-currency>—</strong></div>
             <div class="summary-item"><span>Comisiones</span><strong data-count>0</strong></div>
           </div>
         </div>
@@ -501,6 +504,9 @@ async function openForm(container) {
         const isUsd = current?.code === "USD";
         rateInput.disabled = !current || isUsd;
         if (isUsd) rateInput.value = "1";
+        qs("[data-total-currency-label]", form).textContent = current?.code
+          ? `Total a pagar en ${current.code}`
+          : "Total a pagar";
         recalc();
       };
 
@@ -516,7 +522,10 @@ async function openForm(container) {
         selectedRows().forEach((row) => {
           usdCents += toCents(qs('input[name="amount"]', row).value);
         });
-        const totalCents = Math.round(usdCents * rate());
+        const totalCents = multiplyMinorUnitsByRate(
+          usdCents,
+          currency()?.code === "USD" ? "1" : rateInput.value,
+        );
         qs("[data-total-usd]", form).textContent = money(usdCents / 100, "USD");
         qs("[data-total-currency]", form).textContent = money(
           totalCents / 100,
@@ -675,7 +684,8 @@ async function openForm(container) {
           toast("Seleccione al menos una comisión", "error");
           return;
         }
-        const totalCents = findCurrencyCents(totalUsdCents, currentRate);
+        const currentRateText = current.code === "USD" ? "1" : rateInput.value;
+        const totalCents = findCurrencyCents(totalUsdCents, currentRateText);
         const payload = {
           worker_id: workerId,
           settlement_date: data.get("settlement_date") || today(),
@@ -687,7 +697,7 @@ async function openForm(container) {
           details,
         };
         if (current.code !== "USD") {
-          payload.exchange_rate = String(currentRate);
+          payload.exchange_rate = currentRateText;
         } else {
           payload.exchange_rate = "1";
         }
@@ -716,11 +726,11 @@ async function openForm(container) {
  * coincide exactamente con el detalle. Evita rechazos por diferencias de 0.01.
  */
 function findCurrencyCents(totalUsdCents, rate) {
-  const base = Math.round(totalUsdCents * rate);
+  const base = multiplyMinorUnitsByRate(totalUsdCents, rate);
   for (const delta of [0, -1, 1, -2, 2]) {
     const candidate = base + delta;
     if (candidate < 0) continue;
-    const back = Math.round((candidate / 100 / rate) * 100);
+    const back = divideMinorUnitsByRate(candidate, rate);
     if (back === totalUsdCents) return candidate;
   }
   return base;

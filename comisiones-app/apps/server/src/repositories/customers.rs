@@ -14,6 +14,7 @@ struct CustomerRow {
     id: Uuid,
     name: String,
     customer_type: String,
+    identification_number: Option<String>,
     phone: Option<String>,
     email: Option<String>,
     address: Option<String>,
@@ -31,6 +32,7 @@ impl CustomerRow {
             id: self.id,
             name: self.name,
             customer_type,
+            identification_number: self.identification_number,
             phone: self.phone,
             email: self.email,
             address: self.address,
@@ -42,14 +44,14 @@ impl CustomerRow {
     }
 }
 
-const SELECT: &str = "SELECT id, name, customer_type, phone, email, address, notes, is_active, created_at, updated_at FROM customers";
+const SELECT: &str = "SELECT id, name, customer_type, identification_number, phone, email, address, notes, is_active, created_at, updated_at FROM customers";
 
 pub async fn list(pool: &PgPool, query: &ListCustomersQuery) -> ApiResult<Page<Customer>> {
     let (page, page_size, offset) = pagination(query.page, query.page_size);
     let total: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM customers
-         WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR coalesce(phone,'') ILIKE '%' || $1 || '%'
-                OR coalesce(email,'') ILIKE '%' || $1 || '%')
+         WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR coalesce(identification_number,'') ILIKE '%' || $1 || '%'
+                OR coalesce(phone,'') ILIKE '%' || $1 || '%' OR coalesce(email,'') ILIKE '%' || $1 || '%')
            AND ($2::bool IS NULL OR is_active = $2)",
     )
     .bind(&query.q)
@@ -58,8 +60,8 @@ pub async fn list(pool: &PgPool, query: &ListCustomersQuery) -> ApiResult<Page<C
     .await?;
     let rows = sqlx::query_as::<_, CustomerRow>(&format!(
         "{SELECT}
-         WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR coalesce(phone,'') ILIKE '%' || $1 || '%'
-                OR coalesce(email,'') ILIKE '%' || $1 || '%')
+         WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR coalesce(identification_number,'') ILIKE '%' || $1 || '%'
+                OR coalesce(phone,'') ILIKE '%' || $1 || '%' OR coalesce(email,'') ILIKE '%' || $1 || '%')
            AND ($2::bool IS NULL OR is_active = $2)
          ORDER BY name LIMIT $3 OFFSET $4"
     ))
@@ -93,12 +95,15 @@ pub async fn create(
     if name.is_empty() {
         return Err(ApiError::validation("El nombre del cliente es obligatorio"));
     }
+    let identification_number = clean(&request.identification_number)
+        .ok_or_else(|| ApiError::validation("La cédula o RIF es obligatorio"))?;
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO customers (name, customer_type, phone, email, address, notes)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        "INSERT INTO customers (name, customer_type, identification_number, phone, email, address, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
     )
     .bind(name)
     .bind(request.customer_type.as_str())
+    .bind(identification_number)
     .bind(clean(&request.phone))
     .bind(clean(&request.email))
     .bind(clean(&request.address))
@@ -118,20 +123,30 @@ pub async fn update(
             return Err(ApiError::validation("El nombre del cliente es obligatorio"));
         }
     }
+    if request
+        .identification_number
+        .as_ref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(ApiError::validation("La cédula o RIF es obligatorio"));
+    }
     let result = sqlx::query(
         "UPDATE customers SET
             name = COALESCE($2, name),
             customer_type = COALESCE($3, customer_type),
-            phone = CASE WHEN $4 THEN $5 ELSE phone END,
-            email = CASE WHEN $4 THEN $6 ELSE email END,
-            address = CASE WHEN $4 THEN $7 ELSE address END,
-            notes = CASE WHEN $4 THEN $8 ELSE notes END,
-            is_active = COALESCE($9, is_active)
+            identification_number = CASE WHEN $4 THEN $5 ELSE identification_number END,
+            phone = CASE WHEN $6 THEN $7 ELSE phone END,
+            email = CASE WHEN $6 THEN $8 ELSE email END,
+            address = CASE WHEN $6 THEN $9 ELSE address END,
+            notes = CASE WHEN $6 THEN $10 ELSE notes END,
+            is_active = COALESCE($11, is_active)
          WHERE id = $1",
     )
     .bind(id)
     .bind(request.name.as_deref().map(str::trim))
     .bind(request.customer_type.map(|value| value.as_str()))
+    .bind(request.identification_number.is_some())
+    .bind(clean(&request.identification_number))
     .bind(
         request.phone.is_some()
             || request.email.is_some()

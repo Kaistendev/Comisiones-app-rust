@@ -168,6 +168,12 @@ mod tests {
     }
 
     #[test]
+    fn convierte_usd_a_moneda_local_con_tasa_decimal() {
+        assert_eq!(from_usd(dec!(4.00), dec!(2)).unwrap(), dec!(8.00));
+        assert_eq!(from_usd(dec!(1.25), dec!(2.124)).unwrap(), dec!(2.66));
+    }
+
+    #[test]
     fn reparto_con_residuo_es_exacto() {
         let split = split_amount(dec!(10.00), dec!(0.50), 3).unwrap();
         assert_eq!(split.workers_pool, dec!(5.00));

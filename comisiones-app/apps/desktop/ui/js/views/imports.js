@@ -350,12 +350,9 @@ function renderPreview(container) {
 
       <section class="card">
         <div class="card-body">
-          <label class="check">
-            <input type="checkbox" data-create-customers checked />
-            <span>Crear clientes que no existan automáticamente</span>
-          </label>
           <div class="notice" style="margin-top:12px">
             ${icon("info", 16)}
+            Registre previamente en Clientes cada cliente del archivo que no exista, indicando su cédula o RIF.
             Los servicios importados se registran como finalizados. Si el archivo incluye montos,
             se crea un pago histórico confirmado <strong>sin generar comisiones</strong>.
           </div>
@@ -476,9 +473,7 @@ function bindPreview(container) {
       toast("Seleccione al menos una fila", "error");
       return;
     }
-    const createMissing =
-      qs("[data-create-customers]", container)?.checked ?? true;
-    const accepted = await importConfirmDialog(selected.size, createMissing);
+    const accepted = await importConfirmDialog(selected.size);
     if (!accepted) return;
     const button = event.currentTarget;
     setBusy(button, true, "Importando…");
@@ -486,7 +481,6 @@ function bindPreview(container) {
       const data = await api.post("/imports/excel/confirm", {
         import_id: preview.import_id,
         row_numbers: Array.from(selected).sort((a, b) => a - b),
-        create_missing_customers: createMissing,
       });
       result = data;
       preview = null;
@@ -594,7 +588,7 @@ function renderResult(container) {
   `;
 }
 
-function importConfirmDialog(count, createMissing) {
+function importConfirmDialog(count) {
   return new Promise((resolve) => {
     let settled = false;
     const instance = modal({
@@ -604,7 +598,7 @@ function importConfirmDialog(count, createMissing) {
       body: `
         <p class="confirm-message">Se importarán <strong>${count}</strong> fila(s) seleccionada(s).</p>
         <div class="confirm-details">
-          <div><span>Clientes nuevos</span><strong>${createMissing ? "Se crean" : "No se crean"}</strong></div>
+          <div><span>Clientes nuevos</span><strong>Deben registrarse antes</strong></div>
           <div><span>Comisiones históricas</span><strong>No se generan</strong></div>
         </div>
       `,

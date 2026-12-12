@@ -54,7 +54,7 @@ export async function render(container) {
           <span class="field-label">Buscar</span>
           <span class="search-input">
             ${icon("search", 16)}
-            <input type="search" name="q" value="${escapeHtml(filters.q)}" placeholder="Nombre, teléfono o correo…" />
+            <input type="search" name="q" value="${escapeHtml(filters.q)}" placeholder="Nombre, cédula/RIF, teléfono o correo…" />
           </span>
         </label>
         <label class="field">
@@ -153,6 +153,7 @@ function customerRow(customer) {
     <tr data-id="${customer.id}">
       <td>
         <span class="cell-main">${escapeHtml(customer.name)}</span>
+        ${customer.identification_number ? `<span class="cell-sub">${customer.customer_type === "company" ? "RIF" : "Cédula"}: ${escapeHtml(customer.identification_number)}</span>` : ""}
         ${customer.address ? `<span class="cell-sub">${escapeHtml(customer.address)}</span>` : ""}
       </td>
       <td><span class="tag">${escapeHtml(customerTypeLabel(customer.customer_type))}</span></td>
@@ -188,6 +189,10 @@ function openForm(container, customer = null) {
         <label class="field span-2">
           <span class="field-label">Nombre <span class="req">*</span></span>
           <input name="name" value="${escapeHtml(customer?.name || "")}" required maxlength="160" autofocus />
+        </label>
+        <label class="field span-2">
+          <span class="field-label">Cédula o RIF <span class="req">*</span></span>
+          <input type="text" name="identification_number" value="${escapeHtml(customer?.identification_number || "")}" required maxlength="30" placeholder="${customer?.customer_type === "company" ? "J-12345678-9" : "V-12345678"}" />
         </label>
         <label class="field">
           <span class="field-label">Tipo</span>
@@ -229,7 +234,13 @@ function openForm(container, customer = null) {
     onMount(root, close) {
       const form = qs("#customer-form", root);
       const save = qs("#customer-save", root);
+      const customerType = qs('select[name="customer_type"]', form);
+      const identificationInput = qs('input[name="identification_number"]', form);
       root.querySelector("[data-cancel]").addEventListener("click", close);
+      customerType.addEventListener("change", () => {
+        const isCompany = customerType.value === "company";
+        identificationInput.placeholder = isCompany ? "J-12345678-9" : "V-12345678";
+      });
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         submitCustomer();
@@ -243,9 +254,15 @@ function openForm(container, customer = null) {
           toast("El nombre del cliente es obligatorio", "error");
           return;
         }
+        const identificationNumber = clean(data.get("identification_number"));
+        if (!identificationNumber) {
+          toast("La cédula o RIF es obligatorio", "error");
+          return;
+        }
         const payload = {
           name,
           customer_type: data.get("customer_type") || "person",
+          identification_number: identificationNumber,
           phone: clean(data.get("phone")),
           email: clean(data.get("email")),
           address: clean(data.get("address")),

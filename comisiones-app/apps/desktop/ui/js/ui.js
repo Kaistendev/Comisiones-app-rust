@@ -34,6 +34,48 @@ export function toNumber(value, fallback = 0) {
   return Number.isFinite(number) ? number : fallback;
 }
 
+function scaledInteger(value, digits) {
+  if (value === null || value === undefined || value === "") return 0n;
+  const text = String(value).trim().replace(",", ".");
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(text);
+  if (!match || (!match[2] && !match[3])) return null;
+
+  const factor = 10n ** BigInt(digits);
+  const integer = BigInt(match[2] || "0");
+  const fraction = (match[3] || "").padEnd(digits, "0");
+  let result = integer * factor + BigInt(fraction.slice(0, digits) || "0");
+  if ((match[3] || "")[digits] >= "5") result += 1n;
+  return match[1] === "-" ? -result : result;
+}
+
+function roundedRatio(numerator, denominator) {
+  const negative = numerator < 0n;
+  const absolute = negative ? -numerator : numerator;
+  const rounded = (absolute + denominator / 2n) / denominator;
+  return negative ? -rounded : rounded;
+}
+
+export function toMinorUnits(value, digits = 2) {
+  const scaled = scaledInteger(value, digits);
+  return scaled === null
+    ? Math.round(toNumber(value) * 10 ** digits)
+    : Number(scaled);
+}
+
+export function multiplyMinorUnitsByRate(amountMinorUnits, rate) {
+  const rateScaled = scaledInteger(rate, 10);
+  if (rateScaled === null || rateScaled <= 0n) return 0;
+  const result = roundedRatio(BigInt(amountMinorUnits) * rateScaled, 10_000_000_000n);
+  return Number(result);
+}
+
+export function divideMinorUnitsByRate(amountMinorUnits, rate) {
+  const rateScaled = scaledInteger(rate, 10);
+  if (rateScaled === null || rateScaled <= 0n) return 0;
+  const result = roundedRatio(BigInt(amountMinorUnits) * 10_000_000_000n, rateScaled);
+  return Number(result);
+}
+
 export function money(value, code = "", options = {}) {
   const number = toNumber(value);
   const formatted = numberFormatter.format(number);

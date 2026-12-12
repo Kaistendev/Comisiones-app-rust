@@ -280,7 +280,7 @@ async fn full_billing_flow_is_consistent_and_traceable() {
         .post(
             "/api/v1/customers",
             &token,
-            json!({ "name": "Cliente Integración", "customer_type": "person" }),
+            json!({ "name": "Cliente Integración", "customer_type": "person", "identification_number": "V-12345678" }),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "cliente: {customer}");
@@ -481,6 +481,56 @@ async fn full_billing_flow_is_consistent_and_traceable() {
 }
 
 #[tokio::test]
+async fn customer_requires_identification_number() {
+    let app = TestApp::boot().await;
+    let token = app.login("admin", "admin123").await;
+
+    for identification_number in [None, Some("   ")] {
+        let mut body = json!({ "name": "Cliente sin identificación" });
+        if let Some(value) = identification_number {
+            body["identification_number"] = json!(value);
+        }
+        let (status, error) = app
+            .post("/api/v1/customers", &token, body)
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error["error"], "La cédula o RIF es obligatorio");
+    }
+
+    for (name, customer_type, identification_number) in [
+        ("Persona", "person", "V-12345678"),
+        ("Empresa", "company", "J-12345678-9"),
+    ] {
+        let (status, customer) = app
+            .post(
+                "/api/v1/customers",
+                &token,
+                json!({
+                    "name": name,
+                    "customer_type": customer_type,
+                    "identification_number": identification_number,
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "cliente: {customer}");
+        assert_eq!(customer["identification_number"], identification_number);
+
+        let (status, error) = app
+            .send(
+                Method::PATCH,
+                &format!("/api/v1/customers/{}", customer["id"].as_str().unwrap()),
+                Some(&token),
+                Some(json!({ "identification_number": " " })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error["error"], "La cédula o RIF es obligatorio");
+    }
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn roles_are_enforced_on_the_server() {
     let app = TestApp::boot().await;
     let admin = app.login("admin", "admin123").await;
@@ -514,7 +564,7 @@ async fn roles_are_enforced_on_the_server() {
         .post(
             "/api/v1/customers",
             &operator,
-            json!({ "name": "Cliente Operador" }),
+            json!({ "name": "Cliente Operador", "identification_number": "V-11111111" }),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -544,7 +594,7 @@ async fn roles_are_enforced_on_the_server() {
         .post(
             "/api/v1/customers",
             &viewer,
-            json!({ "name": "Cliente Consulta" }),
+            json!({ "name": "Cliente Consulta", "identification_number": "V-22222222" }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -565,7 +615,7 @@ async fn concurrent_confirmations_do_not_duplicate_commissions() {
         .post(
             "/api/v1/customers",
             &token,
-            json!({ "name": "Cliente Concurrencia" }),
+            json!({ "name": "Cliente Concurrencia", "identification_number": "V-33333333" }),
         )
         .await;
     let (_, worker) = app
