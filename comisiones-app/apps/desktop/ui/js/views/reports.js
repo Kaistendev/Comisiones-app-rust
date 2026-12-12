@@ -416,7 +416,7 @@ function renderSettlements(data) {
         <div class="table-wrap">
           <table class="table">
             <thead>
-              <tr><th>Liquidación</th><th>Trabajador</th><th>Fecha</th><th class="num">Monto</th><th class="num">USD</th><th>Estado</th></tr>
+              <tr><th>Liquidación</th><th>Quincena</th><th>Registrada</th><th class="num">Monto</th><th class="num">USD</th><th>Estado</th></tr>
             </thead>
             <tbody>
               ${
@@ -426,7 +426,7 @@ function renderSettlements(data) {
                         (row) => `
                   <tr>
                     <td><span class="cell-main">${escapeHtml(row.settlement_number)}</span></td>
-                    <td>${escapeHtml(row.worker_name)}</td>
+                    <td class="nowrap">${date(row.period_start)} – ${date(row.period_end)}</td>
                     <td class="nowrap">${date(row.settlement_date)}</td>
                     <td class="num">${money(row.total_amount, row.currency_code)}</td>
                     <td class="num"><strong>${money(row.total_amount_usd, "USD")}</strong></td>
@@ -506,8 +506,8 @@ function exportCurrent() {
         "reporte-liquidaciones.csv",
         (lastData.rows || []).map((row) => ({
           Liquidación: row.settlement_number,
-          Trabajador: row.worker_name,
-          Fecha: row.settlement_date,
+          Quincena: `${row.period_start} – ${row.period_end}`,
+          Registrada: row.settlement_date,
           Moneda: row.currency_code,
           Monto: row.total_amount,
           "USD": row.total_amount_usd,

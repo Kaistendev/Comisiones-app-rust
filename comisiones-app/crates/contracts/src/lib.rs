@@ -217,6 +217,9 @@ pub struct ListCustomersQuery {
 pub struct Worker {
     pub id: Uuid,
     pub name: String,
+    /// Cédula de identidad. Obligatoria para trabajadores nuevos; los
+    /// existentes pueden completarla después de la migración.
+    pub identification_number: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
     pub is_active: bool,
@@ -227,6 +230,7 @@ pub struct Worker {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateWorkerRequest {
     pub name: String,
+    pub identification_number: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
 }
@@ -234,6 +238,7 @@ pub struct CreateWorkerRequest {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct UpdateWorkerRequest {
     pub name: Option<String>,
+    pub identification_number: Option<String>,
     pub phone: Option<String>,
     pub email: Option<String>,
     pub is_active: Option<bool>,
@@ -333,30 +338,33 @@ pub struct CreatePaymentMethodRequest {
 // Servicios
 // ---------------------------------------------------------------------------
 
+/// Estado del documento comercial. Los presupuestos se convierten en facturas
+/// (`in_process`) y luego se marcan como pagadas. `cancelled` solo aplica a
+/// documentos anulados manualmente.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceStatus {
-    Pending,
-    InProgress,
-    Finished,
+    Quote,
+    InProcess,
+    Paid,
     Cancelled,
 }
 
 impl ServiceStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
-            ServiceStatus::Pending => "pending",
-            ServiceStatus::InProgress => "in_progress",
-            ServiceStatus::Finished => "finished",
+            ServiceStatus::Quote => "quote",
+            ServiceStatus::InProcess => "in_process",
+            ServiceStatus::Paid => "paid",
             ServiceStatus::Cancelled => "cancelled",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
-            "pending" => Some(ServiceStatus::Pending),
-            "in_progress" => Some(ServiceStatus::InProgress),
-            "finished" => Some(ServiceStatus::Finished),
+            "quote" => Some(ServiceStatus::Quote),
+            "in_process" => Some(ServiceStatus::InProcess),
+            "paid" => Some(ServiceStatus::Paid),
             "cancelled" => Some(ServiceStatus::Cancelled),
             _ => None,
         }
@@ -372,9 +380,37 @@ pub struct ServiceWorker {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceItem {
+    pub id: Uuid,
+    pub service_type_id: Uuid,
+    pub service_type_name: String,
+    pub description: String,
+    pub quantity: Decimal,
+    pub unit_price: Decimal,
+    pub amount: Decimal,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateServiceItemRequest {
+    pub service_type_id: Uuid,
+    pub description: String,
+    #[serde(default = "default_quantity")]
+    pub quantity: Decimal,
+    pub unit_price: Decimal,
+}
+
+fn default_quantity() -> Decimal {
+    Decimal::ONE
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Service {
     pub id: Uuid,
     pub code: String,
+    /// Número de factura asignado al emitir el documento.
+    pub invoice_number: Option<String>,
+    pub invoice_date: Option<NaiveDate>,
+    pub paid_date: Option<NaiveDate>,
     pub customer_id: Uuid,
     pub customer_name: String,
     pub service_type_id: Uuid,
@@ -391,6 +427,7 @@ pub struct Service {
     pub status: ServiceStatus,
     pub notes: Option<String>,
     pub workers: Vec<ServiceWorker>,
+    pub items: Vec<ServiceItem>,
     pub paid_usd: Decimal,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -403,7 +440,9 @@ pub struct CreateServiceRequest {
     pub service_date: NaiveDate,
     pub note_number: Option<String>,
     pub order_number: Option<String>,
-    pub description: String,
+    pub description: Option<String>,
+    /// Importe total del documento en `agreed_currency_id`. Cuando se envían
+    /// `items`, el servidor calcula el total a partir de ellos.
     pub agreed_amount: Option<Decimal>,
     pub agreed_currency_id: Option<Uuid>,
     pub agreed_exchange_rate: Option<Decimal>,
@@ -412,10 +451,12 @@ pub struct CreateServiceRequest {
     pub notes: Option<String>,
     #[serde(default)]
     pub worker_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub items: Vec<CreateServiceItemRequest>,
 }
 
 fn default_service_status() -> ServiceStatus {
-    ServiceStatus::Pending
+    ServiceStatus::Quote
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -431,6 +472,8 @@ pub struct UpdateServiceRequest {
     pub agreed_exchange_rate: Option<Decimal>,
     pub status: Option<ServiceStatus>,
     pub notes: Option<String>,
+    /// Si se envía, reemplaza todos los conceptos del presupuesto.
+    pub items: Option<Vec<CreateServiceItemRequest>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -448,6 +491,18 @@ pub struct ListServicesQuery {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AssignWorkerRequest {
     pub worker_id: Uuid,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct IssueInvoiceRequest {
+    pub invoice_date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MarkServicePaidRequest {
+    pub paid_date: Option<NaiveDate>,
+    pub payment_method_id: Option<Uuid>,
+    pub reference: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -638,24 +693,26 @@ pub struct CommissionBalance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettlementStatus {
-    Pending,
-    Confirmed,
+    /// La quincena está armada con todo lo pendiente al corte, pero aún no se
+    /// ha pagado a los técnicos.
+    Quoted,
+    Paid,
     Voided,
 }
 
 impl SettlementStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
-            SettlementStatus::Pending => "pending",
-            SettlementStatus::Confirmed => "confirmed",
+            SettlementStatus::Quoted => "quoted",
+            SettlementStatus::Paid => "paid",
             SettlementStatus::Voided => "voided",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
-            "pending" => Some(SettlementStatus::Pending),
-            "confirmed" => Some(SettlementStatus::Confirmed),
+            "quoted" => Some(SettlementStatus::Quoted),
+            "paid" => Some(SettlementStatus::Paid),
             "voided" => Some(SettlementStatus::Voided),
             _ => None,
         }
@@ -666,7 +723,10 @@ impl SettlementStatus {
 pub struct SettlementDetail {
     pub id: Uuid,
     pub commission_id: Uuid,
+    pub worker_id: Uuid,
+    pub worker_name: String,
     pub service_code: String,
+    pub payment_number: String,
     pub amount_usd: Decimal,
 }
 
@@ -674,43 +734,58 @@ pub struct SettlementDetail {
 pub struct Settlement {
     pub id: Uuid,
     pub settlement_number: String,
-    pub worker_id: Uuid,
-    pub worker_name: String,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
     pub settlement_date: NaiveDate,
     pub currency_id: Uuid,
     pub currency_code: String,
     pub total_amount: Decimal,
     pub exchange_rate: Option<Decimal>,
     pub total_amount_usd: Decimal,
-    pub payment_method_id: Uuid,
-    pub payment_method_name: String,
+    pub payment_method_id: Option<Uuid>,
+    pub payment_method_name: Option<String>,
     pub reference: Option<String>,
     pub status: SettlementStatus,
     pub notes: Option<String>,
     pub details: Vec<SettlementDetail>,
     pub created_at: DateTime<Utc>,
-    pub confirmed_at: Option<DateTime<Utc>>,
+    pub paid_date: Option<NaiveDate>,
+    pub paid_at: Option<DateTime<Utc>>,
     pub voided_at: Option<DateTime<Utc>>,
 }
 
+/// Petición para armar la liquidación global de una quincena. El servidor
+/// incluye automáticamente todas las comisiones pendientes al corte.
 #[derive(Debug, Clone, Deserialize)]
-pub struct CreateSettlementDetailRequest {
-    pub commission_id: Uuid,
+pub struct CreateSettlementRequest {
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettlementPreviewWorker {
+    pub worker_id: Uuid,
+    pub worker_name: String,
+    pub commission_count: i64,
     pub amount_usd: Decimal,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct CreateSettlementRequest {
-    pub worker_id: Uuid,
-    pub settlement_date: NaiveDate,
-    pub currency_id: Uuid,
-    pub total_amount: Decimal,
-    pub exchange_rate: Option<Decimal>,
-    pub payment_method_id: Uuid,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettlementPreview {
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
+    pub total_usd: Decimal,
+    pub commission_count: i64,
+    pub workers: Vec<SettlementPreviewWorker>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PaySettlementRequest {
+    pub paid_date: Option<NaiveDate>,
+    pub payment_method_id: Option<Uuid>,
     pub reference: Option<String>,
     pub notes: Option<String>,
-    #[serde(default)]
-    pub details: Vec<CreateSettlementDetailRequest>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -818,7 +893,8 @@ pub struct CommissionReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettlementReportRow {
     pub settlement_number: String,
-    pub worker_name: String,
+    pub period_start: NaiveDate,
+    pub period_end: NaiveDate,
     pub settlement_date: NaiveDate,
     pub currency_code: String,
     pub total_amount: Decimal,

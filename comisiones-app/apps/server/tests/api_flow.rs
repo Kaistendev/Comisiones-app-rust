@@ -9,13 +9,12 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode, header::CONTENT_TYPE},
 };
-use chrono::Utc;
+use chrono::{Datelike, NaiveDate, Utc};
 use http_body_util::BodyExt;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use servitec_server::{AppState, MIGRATOR, build_router, config::Config};
 use sqlx::{PgPool, postgres::PgPoolOptions};
-use std::io::{Cursor, Write};
 use std::str::FromStr;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -132,48 +131,8 @@ impl TestApp {
         let value = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                Value::String(String::from_utf8_lossy(&bytes).to_string())
-            })
-        };
-        (status, value)
-    }
-
-    async fn send_raw(
-        &self,
-        method: Method,
-        path: &str,
-        token: Option<&str>,
-        content_type: &str,
-        body: Vec<u8>,
-    ) -> (StatusCode, Value) {
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(CONTENT_TYPE, content_type);
-        if let Some(token) = token {
-            builder = builder.header("authorization", format!("Bearer {token}"));
-        }
-        let request = builder.body(Body::from(body)).expect("solicitud inválida");
-        let response = self
-            .router
-            .clone()
-            .oneshot(request)
-            .await
-            .expect("la API no respondió");
-        let status = response.status();
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .expect("no se pudo leer la respuesta")
-            .to_bytes();
-        let value = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                Value::String(String::from_utf8_lossy(&bytes).to_string())
-            })
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).to_string()))
         };
         (status, value)
     }
@@ -208,6 +167,31 @@ fn today() -> String {
     Utc::now().date_naive().to_string()
 }
 
+/// Quincena actual (día 1–15 o 16–último día del mes).
+fn current_fortnight() -> (String, String) {
+    let current = Utc::now().date_naive();
+    let (start, end) = if current.day() <= 15 {
+        (
+            NaiveDate::from_ymd_opt(current.year(), current.month(), 1).unwrap(),
+            NaiveDate::from_ymd_opt(current.year(), current.month(), 15).unwrap(),
+        )
+    } else {
+        let (next_year, next_month) = if current.month() == 12 {
+            (current.year() + 1, 1)
+        } else {
+            (current.year(), current.month() + 1)
+        };
+        (
+            NaiveDate::from_ymd_opt(current.year(), current.month(), 16).unwrap(),
+            NaiveDate::from_ymd_opt(next_year, next_month, 1)
+                .unwrap()
+                .pred_opt()
+                .unwrap(),
+        )
+    };
+    (start.to_string(), end.to_string())
+}
+
 fn assert_amount(value: &Value, expected: &str) {
     let actual = value
         .as_str()
@@ -219,9 +203,7 @@ fn assert_amount(value: &Value, expected: &str) {
 }
 
 async fn catalog_ids(app: &TestApp, token: &str) -> (Uuid, Uuid, Uuid) {
-    let (status, currencies) = app
-        .get("/api/v1/currencies", token)
-        .await;
+    let (status, currencies) = app.get("/api/v1/currencies", token).await;
     assert_eq!(status, StatusCode::OK);
     let usd_id = currencies
         .as_array()
@@ -267,6 +249,18 @@ impl TestApp {
     async fn post(&self, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
         self.send(Method::POST, path, Some(token), Some(body)).await
     }
+
+    async fn create_worker(&self, token: &str, name: &str, identification: &str) -> String {
+        let (status, worker) = self
+            .post(
+                "/api/v1/workers",
+                token,
+                json!({ "name": name, "identification_number": identification }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "trabajador: {worker}");
+        worker["id"].as_str().unwrap().to_string()
+    }
 }
 
 #[tokio::test]
@@ -275,6 +269,7 @@ async fn full_billing_flow_is_consistent_and_traceable() {
     let token = app.login("admin", "admin123").await;
     let (usd_id, method_id, type_id) = catalog_ids(&app, &token).await;
     let date = today();
+    let (period_start, period_end) = current_fortnight();
 
     let (status, customer) = app
         .post(
@@ -286,14 +281,14 @@ async fn full_billing_flow_is_consistent_and_traceable() {
     assert_eq!(status, StatusCode::CREATED, "cliente: {customer}");
     let customer_id = customer["id"].as_str().unwrap();
 
-    let mut workers = Vec::new();
-    for name in ["Técnico Uno", "Técnico Dos"] {
-        let (status, worker) = app
-            .post("/api/v1/workers", &token, json!({ "name": name }))
-            .await;
-        assert_eq!(status, StatusCode::CREATED, "trabajador: {worker}");
-        workers.push(worker["id"].as_str().unwrap().to_string());
-    }
+    // Tres técnicos activos; solo uno se registra en el servicio. La comisión
+    // del 50 % debe repartirse entre los tres por partes iguales.
+    let worker_one = app.create_worker(&token, "Técnico Uno", "V-10000001").await;
+    let worker_two = app.create_worker(&token, "Técnico Dos", "V-10000002").await;
+    let worker_three = app
+        .create_worker(&token, "Técnico Tres", "V-10000003")
+        .await;
+    let workers = vec![worker_one, worker_two, worker_three];
 
     let (status, service) = app
         .post(
@@ -303,52 +298,89 @@ async fn full_billing_flow_is_consistent_and_traceable() {
                 "customer_id": customer_id,
                 "service_type_id": type_id,
                 "service_date": date,
-                "description": "Servicio de integración",
-                "agreed_amount": "100.00",
+                "description": null,
                 "agreed_currency_id": usd_id,
-                "status": "finished",
-                "worker_ids": workers,
+                "worker_ids": [workers[0]],
+                "items": [
+                    {
+                        "service_type_id": type_id,
+                        "description": "Diagnóstico",
+                        "quantity": "1",
+                        "unit_price": "80.00"
+                    },
+                    {
+                        "service_type_id": type_id,
+                        "description": "Repuesto",
+                        "quantity": "1",
+                        "unit_price": "40.00"
+                    }
+                ],
             }),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "servicio: {service}");
     let service_id = service["id"].as_str().unwrap().to_string();
-    assert_eq!(service["workers"].as_array().unwrap().len(), 2);
+    assert_eq!(service["status"], "quote");
+    assert_eq!(service["description"], "Diagnóstico");
+    assert_eq!(service["items"].as_array().unwrap().len(), 2);
+    assert_amount(&service["agreed_amount"], "120");
+    assert_amount(&service["agreed_usd"], "120");
+    assert!(service["invoice_number"].is_null());
 
-    let (status, payment) = app
+    let (status, invoiced) = app
         .post(
-            "/api/v1/payments",
+            &format!("/api/v1/services/{service_id}/issue-invoice"),
+            &token,
+            json!({ "invoice_date": date }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "emitir factura: {invoiced}");
+    assert_eq!(invoiced["status"], "in_process");
+    assert!(
+        invoiced["invoice_number"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("FAC-"),
+        "número de factura inesperado: {invoiced}"
+    );
+
+    let (status, paid) = app
+        .post(
+            &format!("/api/v1/services/{service_id}/mark-paid"),
             &token,
             json!({
-                "payment_date": date,
+                "paid_date": date,
                 "payment_method_id": method_id,
-                "currency_id": usd_id,
-                "original_amount": "100.00",
                 "reference": "INT-001",
-                "applications": [{
-                    "service_id": service_id,
-                    "applied_original_amount": "100.00",
-                }],
             }),
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED, "pago: {payment}");
-    let payment_id = payment["id"].as_str().unwrap().to_string();
-    assert_eq!(payment["status"], "pending");
+    assert_eq!(status, StatusCode::OK, "marcar pagada: {paid}");
+    assert_eq!(paid["status"], "paid");
+    assert_eq!(paid["paid_date"], date);
 
-    let (status, confirmed) = app
-        .post(&format!("/api/v1/payments/{payment_id}/confirm"), &token, json!({}))
-        .await;
-    assert_eq!(status, StatusCode::OK, "confirmación: {confirmed}");
-    assert_eq!(confirmed["status"], "confirmed");
-    assert_amount(&confirmed["usd_equivalent"], "100");
-
-    // Volver a confirmar el mismo pago no duplica comisiones ni movimientos.
+    // Volver a marcar como pagada no duplica pagos ni comisiones.
     let (status, again) = app
-        .post(&format!("/api/v1/payments/{payment_id}/confirm"), &token, json!({}))
+        .post(
+            &format!("/api/v1/services/{service_id}/mark-paid"),
+            &token,
+            json!({ "paid_date": date }),
+        )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(again["id"], confirmed["id"]);
+    assert_eq!(again["status"], "paid");
+
+    let (status, payments) = app
+        .get(
+            &format!("/api/v1/payments?service_id={service_id}&page_size=10"),
+            &token,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let payment_items = payments["items"].as_array().unwrap();
+    assert_eq!(payment_items.len(), 1, "pago interno: {payments}");
+    assert_eq!(payment_items[0]["status"], "confirmed");
+    assert_amount(&payment_items[0]["usd_equivalent"], "120");
 
     let (status, commissions) = app
         .get(
@@ -358,116 +390,206 @@ async fn full_billing_flow_is_consistent_and_traceable() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let items = commissions["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2, "deben existir dos comisiones: {commissions}");
-    let mut commission_ids = Vec::new();
+    assert_eq!(
+        items.len(),
+        3,
+        "deben existir tres comisiones (todos los técnicos activos): {commissions}"
+    );
     for item in items {
-        assert_amount(&item["amount_usd"], "25");
-        assert_amount(&item["pending_usd"], "25");
+        assert_amount(&item["amount_usd"], "20");
+        assert_amount(&item["pending_usd"], "20");
         assert_eq!(item["status"], "generated");
-        commission_ids.push(item["id"].as_str().unwrap().to_string());
     }
 
-    // Liquidación total de uno de los trabajadores.
-    let first_worker_id = workers[0].clone();
-    let first_commission_id = items
-        .iter()
-        .find(|item| item["worker_id"] == first_worker_id.as_str())
-        .and_then(|item| item["id"].as_str())
-        .unwrap()
-        .to_string();
+    let (status, preview) = app
+        .get(
+            &format!(
+                "/api/v1/settlements/preview?period_start={period_start}&period_end={period_end}"
+            ),
+            &token,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "preview: {preview}");
+    assert_amount(&preview["total_usd"], "60");
+    assert_eq!(preview["commission_count"], 3);
+    assert_eq!(preview["workers"].as_array().unwrap().len(), 3);
+
     let (status, settlement) = app
         .post(
             "/api/v1/settlements",
             &token,
-            json!({
-                "worker_id": first_worker_id,
-                "settlement_date": date,
-                "currency_id": usd_id,
-                "total_amount": "25.00",
-                "payment_method_id": method_id,
-                "details": [{
-                    "commission_id": first_commission_id,
-                    "amount_usd": "25.00",
-                }],
-            }),
+            json!({ "period_start": period_start, "period_end": period_end }),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "liquidación: {settlement}");
     let settlement_id = settlement["id"].as_str().unwrap().to_string();
-    assert_eq!(settlement["status"], "pending");
-    assert_amount(&settlement["total_amount_usd"], "25");
+    assert_eq!(settlement["status"], "quoted");
+    assert_amount(&settlement["total_amount_usd"], "60");
+    assert_eq!(settlement["details"].as_array().unwrap().len(), 3);
 
-    let (status, confirmed_settlement) = app
+    // No puede existir más de una liquidación vigente por quincena.
+    let (status, duplicate) = app
         .post(
-            &format!("/api/v1/settlements/{settlement_id}/confirm"),
+            "/api/v1/settlements",
             &token,
-            json!({}),
+            json!({ "period_start": period_start, "period_end": period_end }),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "confirmar liquidación: {confirmed_settlement}");
-    assert_eq!(confirmed_settlement["status"], "confirmed");
+    assert_eq!(status, StatusCode::CONFLICT, "duplicado: {duplicate}");
 
-    // El pago no puede anularse mientras exista una liquidación confirmada.
-    let (status, blocked) = app
+    let (status, paid_settlement) = app
         .post(
-            &format!("/api/v1/payments/{payment_id}/void"),
+            &format!("/api/v1/settlements/{settlement_id}/pay"),
             &token,
-            json!({ "reason": "Prueba de bloqueo" }),
+            json!({
+                "paid_date": period_end,
+                "payment_method_id": method_id,
+                "reference": "LIQ-001",
+            }),
         )
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "se esperaba bloqueo: {blocked}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "pagar liquidación: {paid_settlement}"
+    );
+    assert_eq!(paid_settlement["status"], "paid");
+    assert_eq!(paid_settlement["paid_date"], period_end);
 
-    // Anular la liquidación devuelve el saldo y luego permite anular el pago.
-    let (status, voided_settlement) = app
-        .post(
-            &format!("/api/v1/settlements/{settlement_id}/void"),
-            &token,
-            json!({ "reason": "Corrección de prueba" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(voided_settlement["status"], "voided");
-
-    let (status, _balance) = app
-        .get(&format!("/api/v1/workers/{first_worker_id}/commission-balance"), &token)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let (status, voided_payment) = app
-        .post(
-            &format!("/api/v1/payments/{payment_id}/void"),
-            &token,
-            json!({ "reason": "Reversión de prueba" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "anulación de pago: {voided_payment}");
-    assert_eq!(voided_payment["status"], "voided");
-
-    let (status, reversed) = app
+    let (status, settled) = app
         .get(
             &format!("/api/v1/commissions?service_id={service_id}&page_size=50"),
             &token,
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    for item in reversed["items"].as_array().unwrap() {
-        assert_eq!(item["status"], "reversed");
+    for item in settled["items"].as_array().unwrap() {
+        assert_eq!(item["status"], "settled");
         assert_amount(&item["pending_usd"], "0");
     }
 
+    // Una factura cuyas comisiones ya fueron pagadas no puede revertirse.
+    let (status, blocked) = app
+        .post(
+            &format!("/api/v1/services/{service_id}/reopen"),
+            &token,
+            json!({}),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "reversión bloqueada: {blocked}"
+    );
+
+    // Una liquidación pagada no puede anularse.
+    let (status, void_blocked) = app
+        .post(
+            &format!("/api/v1/settlements/{settlement_id}/void"),
+            &token,
+            json!({ "reason": "Intento de anulación" }),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "anulación bloqueada: {void_blocked}"
+    );
+
     let (status, dashboard) = app
         .get(
-            &format!("/api/v1/reports/dashboard?from={date}&to={date}"),
+            &format!("/api/v1/reports/dashboard?from={period_start}&to={period_end}"),
             &token,
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_amount(&dashboard["total_collected_usd"], "0");
-    assert_amount(&dashboard["commissions_generated_usd"], "0");
+    assert_amount(&dashboard["total_collected_usd"], "120");
+    assert_amount(&dashboard["commissions_generated_usd"], "60");
+    assert_amount(&dashboard["commissions_pending_usd"], "0");
+    assert_amount(&dashboard["settlements_paid_usd"], "60");
 
-    let (status, audit) = app
-        .get("/api/v1/audit-logs?page_size=100", &token)
+    // Factura pagada cuyas comisiones aún no están liquidadas: la reversión
+    // libera pagos y comisiones y devuelve el documento a "en proceso".
+    let (status, second_service) = app
+        .post(
+            "/api/v1/services",
+            &token,
+            json!({
+                "customer_id": customer_id,
+                "service_type_id": type_id,
+                "service_date": date,
+                "description": "Servicio reversible",
+                "agreed_currency_id": usd_id,
+                "worker_ids": [workers[1]],
+                "items": [{
+                    "service_type_id": type_id,
+                    "description": "Servicio reversible",
+                    "quantity": "1",
+                    "unit_price": "60.00"
+                }],
+            }),
+        )
         .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "segundo servicio: {second_service}"
+    );
+    let second_id = second_service["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            &format!("/api/v1/services/{second_id}/issue-invoice"),
+            &token,
+            json!({ "invoice_date": date }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app
+        .post(
+            &format!("/api/v1/services/{second_id}/mark-paid"),
+            &token,
+            json!({ "paid_date": date }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, reopened) = app
+        .post(
+            &format!("/api/v1/services/{second_id}/reopen"),
+            &token,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "revertir factura: {reopened}");
+    assert_eq!(reopened["status"], "in_process");
+    assert!(reopened["paid_date"].is_null());
+
+    let (status, reversed) = app
+        .get(
+            &format!("/api/v1/commissions?service_id={second_id}&page_size=50"),
+            &token,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let reversed_items = reversed["items"].as_array().unwrap();
+    assert_eq!(reversed_items.len(), 3);
+    for item in reversed_items {
+        assert_eq!(item["status"], "reversed");
+        assert_amount(&item["pending_usd"], "0");
+    }
+
+    let (status, second_payments) = app
+        .get(
+            &format!("/api/v1/payments?service_id={second_id}&page_size=10"),
+            &token,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let second_payment_items = second_payments["items"].as_array().unwrap();
+    assert_eq!(second_payment_items.len(), 1);
+    assert_eq!(second_payment_items[0]["status"], "voided");
+
+    let (status, audit) = app.get("/api/v1/audit-logs?page_size=100", &token).await;
     assert_eq!(status, StatusCode::OK);
     let actions: Vec<&str> = audit["items"]
         .as_array()
@@ -475,7 +597,9 @@ async fn full_billing_flow_is_consistent_and_traceable() {
         .iter()
         .filter_map(|item| item["action"].as_str())
         .collect();
-    assert!(actions.contains(&"confirm") || actions.contains(&"void"));
+    assert!(actions.contains(&"issue_invoice"));
+    assert!(actions.contains(&"mark_paid"));
+    assert!(actions.contains(&"reopen"));
 
     app.cleanup().await;
 }
@@ -490,9 +614,7 @@ async fn customer_requires_identification_number() {
         if let Some(value) = identification_number {
             body["identification_number"] = json!(value);
         }
-        let (status, error) = app
-            .post("/api/v1/customers", &token, body)
-            .await;
+        let (status, error) = app.post("/api/v1/customers", &token, body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(error["error"], "La cédula o RIF es obligatorio");
     }
@@ -526,6 +648,64 @@ async fn customer_requires_identification_number() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(error["error"], "La cédula o RIF es obligatorio");
     }
+
+    app.cleanup().await;
+}
+
+#[tokio::test]
+async fn worker_requires_unique_identification_number() {
+    let app = TestApp::boot().await;
+    let token = app.login("admin", "admin123").await;
+
+    for identification_number in [None, Some("   ")] {
+        let mut body = json!({ "name": "Técnico sin cédula" });
+        if let Some(value) = identification_number {
+            body["identification_number"] = json!(value);
+        }
+        let (status, error) = app.post("/api/v1/workers", &token, body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error["error"], "La cédula del trabajador es obligatoria");
+    }
+
+    let (status, worker) = app
+        .post(
+            "/api/v1/workers",
+            &token,
+            json!({ "name": "Técnico con cédula", "identification_number": "V-55555555" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "trabajador: {worker}");
+    assert_eq!(worker["identification_number"], "V-55555555");
+
+    // La cédula es única sin distinguir mayúsculas ni espacios sobrantes.
+    let (status, duplicate) = app
+        .post(
+            "/api/v1/workers",
+            &token,
+            json!({ "name": "Duplicado", "identification_number": " v-55555555 " }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "duplicado: {duplicate}");
+
+    let (status, second) = app
+        .post(
+            "/api/v1/workers",
+            &token,
+            json!({ "name": "Segundo técnico", "identification_number": "V-66666666" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let second_id = second["id"].as_str().unwrap();
+
+    let (status, update) = app
+        .send(
+            Method::PATCH,
+            &format!("/api/v1/workers/{second_id}"),
+            Some(&token),
+            Some(json!({ "identification_number": "V-55555555" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "edición duplicada: {update}");
 
     app.cleanup().await;
 }
@@ -605,23 +785,24 @@ async fn roles_are_enforced_on_the_server() {
 }
 
 #[tokio::test]
-async fn concurrent_confirmations_do_not_duplicate_commissions() {
+async fn concurrent_mark_paid_does_not_duplicate_commissions() {
     let app = TestApp::boot().await;
     let token = app.login("admin", "admin123").await;
-    let (usd_id, method_id, type_id) = catalog_ids(&app, &token).await;
+    let (usd_id, _method_id, type_id) = catalog_ids(&app, &token).await;
     let date = today();
 
-    let (_, customer) = app
+    let (status, customer) = app
         .post(
             "/api/v1/customers",
             &token,
             json!({ "name": "Cliente Concurrencia", "identification_number": "V-33333333" }),
         )
         .await;
-    let (_, worker) = app
-        .post("/api/v1/workers", &token, json!({ "name": "Técnico Concurrencia" }))
+    assert_eq!(status, StatusCode::CREATED, "cliente: {customer}");
+    let worker = app
+        .create_worker(&token, "Técnico Concurrencia", "V-44444444")
         .await;
-    let (_, service) = app
+    let (status, service) = app
         .post(
             "/api/v1/services",
             &token,
@@ -630,38 +811,35 @@ async fn concurrent_confirmations_do_not_duplicate_commissions() {
                 "service_type_id": type_id,
                 "service_date": date,
                 "description": "Servicio concurrente",
-                "agreed_amount": "40.00",
                 "agreed_currency_id": usd_id,
-                "worker_ids": [worker["id"]],
-            }),
-        )
-        .await;
-    let service_id = service["id"].as_str().unwrap().to_string();
-    let (_, payment) = app
-        .post(
-            "/api/v1/payments",
-            &token,
-            json!({
-                "payment_date": date,
-                "payment_method_id": method_id,
-                "currency_id": usd_id,
-                "original_amount": "40.00",
-                "applications": [{
-                    "service_id": service_id,
-                    "applied_original_amount": "40.00",
+                "worker_ids": [worker],
+                "items": [{
+                    "service_type_id": type_id,
+                    "description": "Servicio concurrente",
+                    "quantity": "1",
+                    "unit_price": "40.00"
                 }],
             }),
         )
         .await;
-    let payment_id = payment["id"].as_str().unwrap().to_string();
+    assert_eq!(status, StatusCode::CREATED, "servicio: {service}");
+    let service_id = service["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .post(
+            &format!("/api/v1/services/{service_id}/issue-invoice"),
+            &token,
+            json!({ "invoice_date": date }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
-    let path = format!("/api/v1/payments/{payment_id}/confirm");
+    let path = format!("/api/v1/services/{service_id}/mark-paid");
     let (first, second) = tokio::join!(
-        app.post(&path, &token, json!({})),
-        app.post(&path, &token, json!({})),
+        app.post(&path, &token, json!({ "paid_date": date })),
+        app.post(&path, &token, json!({ "paid_date": date })),
     );
-    assert_eq!(first.0, StatusCode::OK, "primera confirmación: {}", first.1);
-    assert_eq!(second.0, StatusCode::OK, "segunda confirmación: {}", second.1);
+    assert_eq!(first.0, StatusCode::OK, "primer pago: {}", first.1);
+    assert_eq!(second.0, StatusCode::OK, "segundo pago: {}", second.1);
 
     let (status, commissions) = app
         .get(
@@ -671,11 +849,26 @@ async fn concurrent_confirmations_do_not_duplicate_commissions() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let items = commissions["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "no deben duplicarse comisiones: {commissions}");
+    assert_eq!(
+        items.len(),
+        1,
+        "no deben duplicarse comisiones: {commissions}"
+    );
     assert_amount(&items[0]["amount_usd"], "20");
     assert_amount(&items[0]["pending_usd"], "20");
 
+    let (status, payments) = app
+        .get(
+            &format!("/api/v1/payments?service_id={service_id}&page_size=10"),
+            &token,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        payments["items"].as_array().unwrap().len(),
+        1,
+        "no deben duplicarse pagos internos: {payments}"
+    );
+
     app.cleanup().await;
 }
-
-

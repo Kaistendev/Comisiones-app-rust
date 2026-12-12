@@ -13,7 +13,10 @@ use crate::{
     AppState,
     auth::{self, AuthUser},
     error::{ApiError, ApiResult},
-    repositories::{audit, catalog, commissions, customers, payments, reports, services, settlements, users, workers},
+    repositories::{
+        audit, catalog, commissions, customers, payments, reports, services, settlements, users,
+        workers,
+    },
     services::excel,
 };
 
@@ -29,10 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/customers/{id}", get(get_customer).patch(update_customer))
         .route("/workers", get(list_workers).post(create_worker))
         .route("/workers/{id}", get(get_worker).patch(update_worker))
-        .route(
-            "/workers/{id}/commissions",
-            get(worker_commissions),
-        )
+        .route("/workers/{id}/commissions", get(worker_commissions))
         .route(
             "/workers/{id}/commission-balance",
             get(worker_commission_balance),
@@ -43,12 +43,24 @@ pub fn router() -> Router<AppState> {
         )
         .route("/service-types/{id}", patch(update_service_type))
         .route("/currencies", get(list_currencies))
-        .route("/exchange-rates", get(list_exchange_rates).post(create_exchange_rate))
-        .route("/payment-methods", get(list_payment_methods).post(create_payment_method))
+        .route(
+            "/exchange-rates",
+            get(list_exchange_rates).post(create_exchange_rate),
+        )
+        .route(
+            "/payment-methods",
+            get(list_payment_methods).post(create_payment_method),
+        )
         .route("/services", get(list_services).post(create_service))
         .route("/services/{id}", get(get_service).patch(update_service))
         .route("/services/{id}/workers", post(assign_worker))
-        .route("/services/{id}/workers/{worker_id}", delete(unassign_worker))
+        .route(
+            "/services/{id}/workers/{worker_id}",
+            delete(unassign_worker),
+        )
+        .route("/services/{id}/issue-invoice", post(issue_invoice))
+        .route("/services/{id}/mark-paid", post(mark_service_paid))
+        .route("/services/{id}/reopen", post(reopen_service))
         .route("/payments", get(list_payments).post(create_payment))
         .route("/payments/{id}", get(get_payment))
         .route("/payments/{id}/applications", post(add_payment_application))
@@ -57,9 +69,13 @@ pub fn router() -> Router<AppState> {
         .route("/commissions", get(list_commissions))
         .route("/commissions/balances", get(list_commission_balances))
         .route("/commissions/{id}", get(get_commission))
-        .route("/settlements", get(list_settlements).post(create_settlement))
+        .route(
+            "/settlements",
+            get(list_settlements).post(create_settlement),
+        )
+        .route("/settlements/preview", get(preview_settlement))
         .route("/settlements/{id}", get(get_settlement))
-        .route("/settlements/{id}/confirm", post(confirm_settlement))
+        .route("/settlements/{id}/pay", post(pay_settlement))
         .route("/settlements/{id}/void", post(void_settlement))
         .route("/reports/dashboard", get(dashboard))
         .route("/reports/revenue", get(revenue_report))
@@ -86,7 +102,9 @@ async fn login(
     State(state): State<AppState>,
     Json(request): Json<LoginRequest>,
 ) -> ApiResult<Json<TokenResponse>> {
-    Ok(Json(auth::login(&state, &request.username, &request.password).await?))
+    Ok(Json(
+        auth::login(&state, &request.username, &request.password).await?,
+    ))
 }
 
 async fn refresh(
@@ -311,7 +329,9 @@ async fn list_service_types(
     _auth: AuthUser,
     Query(query): Query<ListServiceTypesQuery>,
 ) -> ApiResult<Json<Vec<ServiceType>>> {
-    Ok(Json(catalog::list_service_types(&state.pool, &query).await?))
+    Ok(Json(
+        catalog::list_service_types(&state.pool, &query).await?,
+    ))
 }
 
 async fn create_service_type(
@@ -520,6 +540,88 @@ async fn unassign_worker(
     Ok(Json(service))
 }
 
+async fn issue_invoice(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(request): Json<IssueInvoiceRequest>,
+) -> ApiResult<Json<Service>> {
+    auth.require_write()?;
+    let before = services::get(&state.pool, id).await?;
+    let service = services::issue_invoice(&state.pool, id, &request).await?;
+    if before.status != service.status {
+        audit::log(
+            &state.pool,
+            Some(auth.id),
+            "service",
+            Some(id),
+            "issue_invoice",
+            Some(serde_json::to_value(&before).unwrap_or_default()),
+            Some(serde_json::to_value(&service).unwrap_or_default()),
+        )
+        .await?;
+    }
+    Ok(Json(service))
+}
+
+async fn mark_service_paid(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(request): Json<MarkServicePaidRequest>,
+) -> ApiResult<Json<Service>> {
+    auth.require_finance()?;
+    let scope = "services.mark_paid";
+    let idempotency_key = header_value(&headers, "Idempotency-Key");
+    if let Some(key) = &idempotency_key {
+        if let Some(response) = load_idempotent(&state, scope, key).await? {
+            return Ok(Json(response));
+        }
+    }
+    let before = services::get(&state.pool, id).await?;
+    let service = services::mark_paid(&state.pool, id, &request, auth.id).await?;
+    if before.status != service.status {
+        audit::log(
+            &state.pool,
+            Some(auth.id),
+            "service",
+            Some(id),
+            "mark_paid",
+            Some(serde_json::to_value(&before).unwrap_or_default()),
+            Some(serde_json::to_value(&service).unwrap_or_default()),
+        )
+        .await?;
+    }
+    if let Some(key) = &idempotency_key {
+        store_idempotent(&state, scope, key, auth.id, &service).await?;
+    }
+    Ok(Json(service))
+}
+
+async fn reopen_service(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Service>> {
+    auth.require_finance()?;
+    let before = services::get(&state.pool, id).await?;
+    let service = services::reopen(&state.pool, id, auth.id).await?;
+    if before.status != service.status {
+        audit::log(
+            &state.pool,
+            Some(auth.id),
+            "service",
+            Some(id),
+            "reopen",
+            Some(serde_json::to_value(&before).unwrap_or_default()),
+            Some(serde_json::to_value(&service).unwrap_or_default()),
+        )
+        .await?;
+    }
+    Ok(Json(service))
+}
+
 // ---------------------------------------------------------------------------
 // Pagos
 // ---------------------------------------------------------------------------
@@ -565,7 +667,9 @@ async fn add_payment_application(
         Some(id),
         "add_application",
         None,
-        Some(json!({ "service_id": request.service_id, "amount": request.applied_original_amount })),
+        Some(
+            json!({ "service_id": request.service_id, "amount": request.applied_original_amount }),
+        ),
     )
     .await?;
     Ok(Json(payment))
@@ -661,21 +765,38 @@ async fn create_settlement(
     Ok((StatusCode::CREATED, Json(settlement)))
 }
 
-async fn confirm_settlement(
+async fn preview_settlement(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Query(query): Query<SettlementPreviewQuery>,
+) -> ApiResult<Json<SettlementPreview>> {
+    Ok(Json(
+        settlements::preview(&state.pool, query.period_start, query.period_end).await?,
+    ))
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct SettlementPreviewQuery {
+    period_start: chrono::NaiveDate,
+    period_end: chrono::NaiveDate,
+}
+
+async fn pay_settlement(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
+    Json(request): Json<PaySettlementRequest>,
 ) -> ApiResult<Json<Settlement>> {
     auth.require_finance()?;
-    let scope = "settlements.confirm";
+    let scope = "settlements.pay";
     let idempotency_key = header_value(&headers, "Idempotency-Key");
     if let Some(key) = &idempotency_key {
         if let Some(response) = load_idempotent(&state, scope, key).await? {
             return Ok(Json(response));
         }
     }
-    let settlement = settlements::confirm(&state.pool, id, auth.id).await?;
+    let settlement = settlements::pay(&state.pool, id, &request, auth.id).await?;
     if let Some(key) = &idempotency_key {
         store_idempotent(&state, scope, key, auth.id, &settlement).await?;
     }
@@ -759,13 +880,16 @@ async fn import_preview(
             file_name = name.to_string();
         }
         let content_type = field.content_type().map(str::to_string);
-        if content_type.as_deref().map(|value| value.contains("multipart")).unwrap_or(false) {
+        if content_type
+            .as_deref()
+            .map(|value| value.contains("multipart"))
+            .unwrap_or(false)
+        {
             continue;
         }
-        let data = field
-            .bytes()
-            .await
-            .map_err(|error| ApiError::bad_request(format!("No se pudo leer el archivo: {error}")))?;
+        let data = field.bytes().await.map_err(|error| {
+            ApiError::bad_request(format!("No se pudo leer el archivo: {error}"))
+        })?;
         if !data.is_empty() {
             bytes = Some(data.to_vec());
         }
@@ -773,7 +897,9 @@ async fn import_preview(
     let bytes = bytes.ok_or_else(|| {
         ApiError::bad_request("Debe adjuntar un archivo Excel en el campo 'file'")
     })?;
-    Ok(Json(excel::preview(&state.pool, auth.id, &file_name, bytes).await?))
+    Ok(Json(
+        excel::preview(&state.pool, auth.id, &file_name, bytes).await?,
+    ))
 }
 
 async fn import_confirm(
@@ -825,17 +951,16 @@ async fn load_idempotent<T: serde::de::DeserializeOwned>(
     scope: &str,
     key: &str,
 ) -> ApiResult<Option<T>> {
-    let stored: Option<serde_json::Value> = sqlx::query_scalar(
-        "SELECT response FROM idempotency_keys WHERE scope = $1 AND key = $2",
-    )
-    .bind(scope)
-    .bind(key)
-    .fetch_optional(&state.pool)
-    .await?;
+    let stored: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT response FROM idempotency_keys WHERE scope = $1 AND key = $2")
+            .bind(scope)
+            .bind(key)
+            .fetch_optional(&state.pool)
+            .await?;
     match stored {
-        Some(value) => serde_json::from_value(value)
-            .map(Some)
-            .map_err(|error| ApiError::internal(format!("Respuesta idempotente inválida: {error}"))),
+        Some(value) => serde_json::from_value(value).map(Some).map_err(|error| {
+            ApiError::internal(format!("Respuesta idempotente inválida: {error}"))
+        }),
         None => Ok(None),
     }
 }

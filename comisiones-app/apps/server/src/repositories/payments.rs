@@ -174,7 +174,9 @@ pub async fn create(
     user_id: Uuid,
 ) -> ApiResult<Payment> {
     if request.original_amount <= Decimal::ZERO {
-        return Err(ApiError::validation("El importe del pago debe ser mayor que cero"));
+        return Err(ApiError::validation(
+            "El importe del pago debe ser mayor que cero",
+        ));
     }
     let currency_code = super::catalog::currency_code(pool, request.currency_id).await?;
     let rate = resolve_rate(&currency_code, request.exchange_rate)?;
@@ -256,7 +258,9 @@ pub async fn add_application(
     request: &CreatePaymentApplicationRequest,
 ) -> ApiResult<Payment> {
     if request.applied_original_amount <= Decimal::ZERO {
-        return Err(ApiError::validation("El importe aplicado debe ser mayor que cero"));
+        return Err(ApiError::validation(
+            "El importe aplicado debe ser mayor que cero",
+        ));
     }
     let mut tx = pool.begin().await?;
     #[derive(sqlx::FromRow)]
@@ -280,9 +284,13 @@ pub async fn add_application(
             "Solo se pueden aplicar importes a pagos pendientes de confirmación",
         ));
     }
-    let rate = payment
-        .applied_exchange_rate
-        .unwrap_or_else(|| if payment.currency_code == "USD" { Decimal::ONE } else { Decimal::ZERO });
+    let rate = payment.applied_exchange_rate.unwrap_or_else(|| {
+        if payment.currency_code == "USD" {
+            Decimal::ONE
+        } else {
+            Decimal::ZERO
+        }
+    });
     if rate <= Decimal::ZERO {
         return Err(ApiError::validation("El pago no tiene una tasa válida"));
     }
@@ -354,7 +362,10 @@ pub async fn confirm(pool: &PgPool, payment_id: Uuid, user_id: Uuid) -> ApiResul
     let applied_original: Decimal = applications.iter().map(|row| row.2).sum();
     let applied_usd: Decimal = applications.iter().map(|row| row.3).sum();
     if applied_original > payment.original_amount
-        || payment.usd_equivalent.map(|value| applied_usd > value).unwrap_or(false)
+        || payment
+            .usd_equivalent
+            .map(|value| applied_usd > value)
+            .unwrap_or(false)
     {
         return Err(ApiError::validation(
             "La suma de las aplicaciones supera el importe del pago",
@@ -362,16 +373,15 @@ pub async fn confirm(pool: &PgPool, payment_id: Uuid, user_id: Uuid) -> ApiResul
     }
     let rule = active_rule_details(&mut tx).await?;
     for (application_id, service_id, _original, usd) in &applications {
-        let workers: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT worker_id FROM service_workers
-             WHERE service_id = $1 AND is_active ORDER BY worker_id",
-        )
-        .bind(service_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        // Las comisiones se reparten entre todos los técnicos activos, hayan
+        // trabajado o no en el servicio: el 50 % del cobro es un fondo común.
+        let workers: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM workers WHERE is_active ORDER BY id")
+                .fetch_all(&mut *tx)
+                .await?;
         if workers.is_empty() {
             return Err(ApiError::validation(
-                "Todos los servicios aplicados deben tener al menos un trabajador asignado",
+                "Debe haber al menos un técnico activo para generar comisiones",
             ));
         }
         let split = split_amount(*usd, rule.workers_percentage, workers.len())
@@ -442,18 +452,21 @@ pub async fn void(
     reason: &str,
 ) -> ApiResult<Payment> {
     if reason.trim().is_empty() {
-        return Err(ApiError::validation("Debe indicar el motivo de la anulación"));
+        return Err(ApiError::validation(
+            "Debe indicar el motivo de la anulación",
+        ));
     }
     let mut tx = pool.begin().await?;
     #[derive(sqlx::FromRow)]
     struct Locked {
         status: String,
     }
-    let payment = sqlx::query_as::<_, Locked>("SELECT status FROM payments WHERE id = $1 FOR UPDATE")
-        .bind(payment_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Pago no encontrado"))?;
+    let payment =
+        sqlx::query_as::<_, Locked>("SELECT status FROM payments WHERE id = $1 FOR UPDATE")
+            .bind(payment_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| ApiError::not_found("Pago no encontrado"))?;
     if payment.status == "voided" {
         tx.commit().await?;
         return get(pool, payment_id).await;
@@ -463,7 +476,7 @@ pub async fn void(
          JOIN commissions c ON c.id = sd.commission_id
          JOIN payment_applications pa ON pa.id = c.payment_application_id
          JOIN settlements s ON s.id = sd.settlement_id
-         WHERE pa.payment_id = $1 AND s.status = 'confirmed'",
+         WHERE pa.payment_id = $1 AND sd.is_active AND s.status = 'paid'",
     )
     .bind(payment_id)
     .fetch_one(&mut *tx)
@@ -478,7 +491,7 @@ pub async fn void(
          JOIN commissions c ON c.id = sd.commission_id
          JOIN payment_applications pa ON pa.id = c.payment_application_id
          JOIN settlements s ON s.id = sd.settlement_id
-         WHERE pa.payment_id = $1 AND s.status = 'pending'",
+         WHERE pa.payment_id = $1 AND sd.is_active AND s.status = 'quoted'",
     )
     .bind(payment_id)
     .fetch_one(&mut *tx)

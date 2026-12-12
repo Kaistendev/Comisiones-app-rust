@@ -34,13 +34,15 @@ struct CommissionRow {
 
 const BASE: &str = "WITH data AS (
     SELECT c.id, c.payment_application_id, pa.payment_id, p.payment_number,
-           c.service_id, s.code AS service_code, c.worker_id, w.name AS worker_name,
+           c.service_id, COALESCE(s.invoice_number, s.code) AS service_code,
+           c.worker_id, w.name AS worker_name,
            c.commission_rule_id, c.calculation_base_usd, c.workers_percentage_snapshot,
            c.participant_count_snapshot, c.amount_usd, c.generated_at, c.status AS stored_status,
            COALESCE((SELECT sum(ca.amount_usd) FROM commission_adjustments ca WHERE ca.commission_id = c.id), 0) AS adjusted_usd,
            COALESCE((SELECT sum(sd.amount_usd) FROM settlement_details sd
                      JOIN settlements st ON st.id = sd.settlement_id
-                     WHERE sd.commission_id = c.id AND st.status = 'confirmed'), 0) AS settled_usd
+                     WHERE sd.commission_id = c.id AND sd.is_active
+                       AND st.status = 'paid'), 0) AS settled_usd
     FROM commissions c
     JOIN payment_applications pa ON pa.id = c.payment_application_id
     JOIN payments p ON p.id = pa.payment_id
@@ -85,8 +87,14 @@ fn row_to_contract(row: CommissionRow) -> ApiResult<Commission> {
 pub async fn list(pool: &PgPool, query: &ListCommissionsQuery) -> ApiResult<Page<Commission>> {
     let (page, page_size, offset) = pagination(query.page, query.page_size);
     let status = query.status.map(|value| value.as_str());
-    let from = query.from.and_then(|date| date.and_hms_opt(0, 0, 0)).map(|value| value.and_utc());
-    let to = query.to.and_then(|date| date.and_hms_opt(23, 59, 59)).map(|value| value.and_utc());
+    let from = query
+        .from
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .map(|value| value.and_utc());
+    let to = query
+        .to
+        .and_then(|date| date.and_hms_opt(23, 59, 59))
+        .map(|value| value.and_utc());
     let total: i64 = sqlx::query_scalar(&format!(
         "{BASE}
          SELECT count(*) FROM computed
@@ -169,7 +177,8 @@ pub async fn balances(pool: &PgPool, worker_id: Option<Uuid>) -> ApiResult<Vec<C
                     COALESCE((SELECT sum(ca.amount_usd) FROM commission_adjustments ca WHERE ca.commission_id = c.id), 0) AS adjusted_usd,
                     COALESCE((SELECT sum(sd.amount_usd) FROM settlement_details sd
                               JOIN settlements st ON st.id = sd.settlement_id
-                              WHERE sd.commission_id = c.id AND st.status = 'confirmed'), 0) AS settled_usd
+                              WHERE sd.commission_id = c.id AND sd.is_active
+                                AND st.status = 'paid'), 0) AS settled_usd
              FROM commissions c
          ) x ON x.worker_id = w.id
          WHERE ($1::uuid IS NULL OR w.id = $1)

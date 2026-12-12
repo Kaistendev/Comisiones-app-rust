@@ -41,8 +41,7 @@ const NAVIGATION = [
   {
     label: "Operación",
     items: [
-      { route: "services", label: "Servicios", icon: "services" },
-      { route: "payments", label: "Pagos", icon: "payments" },
+      { route: "services", label: "Servicios y facturas", icon: "services" },
       { route: "commissions", label: "Comisiones", icon: "commissions" },
       { route: "settlements", label: "Liquidaciones", icon: "settlements" },
     ],
@@ -74,7 +73,7 @@ const NAVIGATION = [
 
 const VIEWS = {
   dashboard: { view: dashboardView, title: "Panel general", group: "Principal" },
-  services: { view: servicesView, title: "Servicios", group: "Operación" },
+  services: { view: servicesView, title: "Servicios y facturas", group: "Operación" },
   payments: { view: paymentsView, title: "Pagos", group: "Operación" },
   commissions: { view: commissionsView, title: "Comisiones", group: "Operación" },
   settlements: { view: settlementsView, title: "Liquidaciones", group: "Operación" },

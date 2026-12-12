@@ -270,30 +270,16 @@ export function paymentStatusActions(payment, handlers) {
 }
 
 export function settlementStatusActions(settlement) {
-  if (settlement.status === "pending") {
+  if (settlement.status === "quoted") {
     return `
       <div class="row-actions">
         <button type="button" class="icon-btn" data-action="view" title="Ver detalle">${icon(
           "eye",
           16,
         )}</button>
-        <button type="button" class="icon-btn text-ok" data-action="confirm" title="Confirmar liquidación">${icon(
+        <button type="button" class="icon-btn text-ok" data-action="pay" title="Pagar liquidación">${icon(
           "check-circle",
           17,
-        )}</button>
-        <button type="button" class="icon-btn is-danger" data-action="void" title="Anular liquidación">${icon(
-          "trash",
-          16,
-        )}</button>
-      </div>
-    `;
-  }
-  if (settlement.status === "confirmed") {
-    return `
-      <div class="row-actions">
-        <button type="button" class="icon-btn" data-action="view" title="Ver detalle">${icon(
-          "eye",
-          16,
         )}</button>
         <button type="button" class="icon-btn is-danger" data-action="void" title="Anular liquidación">${icon(
           "trash",
@@ -371,9 +357,13 @@ export function statusLabel(status) {
     partially_settled: "Parcial",
     settled: "Liquidada",
     reversed: "Revertida",
+    quote: "Presupuesto",
+    in_process: "Factura en proceso",
+    paid: "Pagada",
+    quoted: "Cotizada",
     in_progress: "En proceso",
     finished: "Finalizado",
-    cancelled: "Cancelado",
+    cancelled: "Anulado",
     preview: "Previsualización",
     completed: "Completada",
     failed: "Fallida",

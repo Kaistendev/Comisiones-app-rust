@@ -29,7 +29,7 @@ export async function render(container) {
       onClick: () => render(container),
     },
     {
-      label: "Nuevo servicio",
+      label: "Nuevo presupuesto",
       icon: "plus",
       onClick: () => {
         location.hash = "#/services?new=1";
@@ -81,26 +81,49 @@ export async function render(container) {
         </div>
       </form>
 
-      <div class="stat-grid">
-        ${statCard("Servicios del período", number(totalServices, 0), `${statusTotals} con estado registrado`, "services", "brand")}
-        ${statCard("Importe acordado", money(dashboard.total_agreed_usd, "USD"), "Servicios valorados en USD", "file", "blue")}
-        ${statCard("Cobrado", money(dashboard.total_collected_usd, "USD"), `${number(collectRatio, 1)}% del importe acordado`, "wallet", "amber")}
-        ${statCard("Por cobrar", money(dashboard.receivable_usd, "USD"), "Saldo pendiente de cobro", "clock", "rose")}
-      </div>
+      <section class="dashboard-focus" aria-label="Control de cobros">
+        <div class="dashboard-focus-main">
+          <div class="dashboard-focus-kicker"><span></span> Control de cobros</div>
+          <p class="dashboard-focus-label">Importe cobrado</p>
+          <strong class="dashboard-focus-value">${money(dashboard.total_collected_usd, "USD")}</strong>
+          <p class="dashboard-focus-caption">De ${money(dashboard.total_agreed_usd, "USD")} acordados</p>
+          <div class="dashboard-focus-progress">
+            <div class="dashboard-focus-progress-label">
+              <span>Avance de cobro</span>
+              <strong>${number(collectRatio, 1)}%</strong>
+            </div>
+            <div class="dashboard-focus-track" role="progressbar" aria-label="Avance de cobro" aria-valuenow="${Math.round(collectRatio)}" aria-valuemin="0" aria-valuemax="100">
+              <span style="width:${collectRatio}%"></span>
+            </div>
+          </div>
+        </div>
+        <div class="dashboard-focus-side">
+          <div class="dashboard-focus-balance">
+            <span>Saldo por cobrar</span>
+            <strong>${money(dashboard.receivable_usd, "USD")}</strong>
+            <small>De los documentos del período</small>
+          </div>
+          <div class="dashboard-focus-balance">
+            <span>Comisiones pendientes</span>
+            <strong>${money(dashboard.commissions_pending_usd, "USD")}</strong>
+            <small>Disponibles para liquidar</small>
+          </div>
+        </div>
+      </section>
 
-      <div class="stat-grid">
-        ${statCard("Participación empresa", money(dashboard.company_share_usd, "USD"), "50% de los pagos aplicados", "building", "violet")}
+      <div class="stat-grid dashboard-metrics">
+        ${statCard("Documentos del período", number(totalServices, 0), `${statusTotals} con estado registrado`, "services", "brand")}
+        ${statCard("Participación empresa", money(dashboard.company_share_usd, "USD"), "50% de los pagos aplicados", "building", "blue")}
         ${statCard("Comisiones generadas", money(dashboard.commissions_generated_usd, "USD"), "Fondo de trabajadores", "commissions", "brand")}
-        ${statCard("Comisiones pendientes", money(dashboard.commissions_pending_usd, "USD"), "Aún no liquidadas", "percent", "amber")}
-        ${statCard("Liquidaciones pagadas", money(dashboard.settlements_paid_usd, "USD"), "Confirmadas en el período", "settlements", "blue")}
+        ${statCard("Liquidaciones pagadas", money(dashboard.settlements_paid_usd, "USD"), "Pagadas en el período", "settlements", "blue")}
       </div>
 
       <div class="grid-2-1">
         <section class="card">
           <header class="card-head">
             <div>
-              <h2>Servicios por estado</h2>
-              <p>Distribución de los servicios registrados en el período.</p>
+              <h2>Documentos por estado</h2>
+              <p>Distribución de presupuestos y facturas en el período.</p>
             </div>
             <button type="button" class="btn btn-ghost btn-sm" data-go="services">Ver todos ${icon("chevron-right", 14)}</button>
           </header>
@@ -142,15 +165,15 @@ export async function render(container) {
         <section class="card">
           <header class="card-head">
             <div>
-              <h2>Servicios recientes</h2>
-              <p>Últimos servicios registrados en el período.</p>
+              <h2>Documentos recientes</h2>
+              <p>Últimos presupuestos y facturas del período.</p>
             </div>
             <button type="button" class="btn btn-ghost btn-sm" data-go="services">Abrir módulo</button>
           </header>
           <div class="card-body flush">
             <div class="table-wrap">
               <table class="table">
-                <thead><tr><th>Servicio</th><th>Cliente</th><th class="num">Saldo</th><th>Estado</th></tr></thead>
+                <thead><tr><th>Documento</th><th>Cliente</th><th class="num">Saldo</th><th>Estado</th></tr></thead>
                 <tbody>
                   ${
                     services.items.length
@@ -159,7 +182,7 @@ export async function render(container) {
                             (service) => `
                     <tr class="row-click" data-service="${service.id}">
                       <td>
-                        <span class="cell-main">${escapeHtml(service.code)}</span>
+                        <span class="cell-main">${escapeHtml(service.invoice_number || service.code)}</span>
                         <span class="cell-sub">${escapeHtml(service.description)}</span>
                       </td>
                       <td>${escapeHtml(service.customer_name)}</td>
@@ -168,7 +191,7 @@ export async function render(container) {
                     </tr>`,
                           )
                           .join("")
-                      : `<tr><td colspan="4"><div class="empty-state compact"><h3>Sin servicios</h3></div></td></tr>`
+                      : `<tr><td colspan="4"><div class="empty-state compact"><h3>Sin documentos</h3></div></td></tr>`
                   }
                 </tbody>
               </table>
@@ -179,22 +202,24 @@ export async function render(container) {
         <section class="card">
           <header class="card-head">
             <div>
-              <h2>Pagos recientes</h2>
-              <p>Últimos movimientos registrados.</p>
+              <h2>Cobros recientes</h2>
+              <p>Pagos internos generados al marcar facturas como pagadas.</p>
             </div>
-            <button type="button" class="btn btn-ghost btn-sm" data-go="payments">Abrir módulo</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-go="services">Ver facturas</button>
           </header>
           <div class="card-body flush">
             <div class="table-wrap">
               <table class="table">
-                <thead><tr><th>Pago</th><th>Método</th><th class="num">Importe</th><th>Estado</th></tr></thead>
+                <thead><tr><th>Cobro</th><th>Método</th><th class="num">Importe</th><th>Estado</th></tr></thead>
                 <tbody>
                   ${
                     payments.items.length
                       ? payments.items
                           .map(
                             (payment) => `
-                    <tr class="row-click" data-payment="${payment.id}">
+                    <tr class="${
+                      payment.applications?.[0]?.service_id ? "row-click" : ""
+                    }" data-service="${payment.applications?.[0]?.service_id || ""}">
                       <td>
                         <span class="cell-main">${escapeHtml(payment.payment_number)}</span>
                         <span class="cell-sub">${escapeHtml(payment.payment_date)}</span>
@@ -205,7 +230,7 @@ export async function render(container) {
                     </tr>`,
                           )
                           .join("")
-                      : `<tr><td colspan="4"><div class="empty-state compact"><h3>Sin pagos</h3></div></td></tr>`
+                      : `<tr><td colspan="4"><div class="empty-state compact"><h3>Sin cobros</h3></div></td></tr>`
                   }
                 </tbody>
               </table>
@@ -223,9 +248,9 @@ export async function render(container) {
         </header>
         <div class="card-body">
           <div class="quick-actions">
-            ${quickAction("services", "Nuevo servicio", "Registrar un trabajo", "services")}
-            ${quickAction("payments", "Registrar pago", "Aplicar un cobro", "payments")}
-            ${quickAction("settlements", "Liquidar comisiones", "Pagar a trabajadores", "settlements")}
+            ${quickAction("services", "Nuevo presupuesto", "Crear cliente y cotización", "services", "#/services?new=1")}
+            ${quickAction("commissions", "Ver comisiones", "Saldos por trabajador", "commissions")}
+            ${quickAction("settlements", "Liquidar comisiones", "Cerrar la quincena", "settlements")}
             ${quickAction("reports", "Ver reportes", "Analizar el período", "reports")}
           </div>
         </div>
@@ -249,17 +274,13 @@ export async function render(container) {
   });
   container.querySelectorAll("[data-go]").forEach((button) => {
     button.addEventListener("click", () => {
-      location.hash = `#/${button.dataset.go}`;
+      location.hash = button.dataset.hash || `#/${button.dataset.go}`;
     });
   });
   container.querySelectorAll("[data-service]").forEach((row) => {
     row.addEventListener("click", () => {
+      if (!row.dataset.service) return;
       location.hash = `#/services?service=${row.dataset.service}`;
-    });
-  });
-  container.querySelectorAll("[data-payment]").forEach((row) => {
-    row.addEventListener("click", () => {
-      location.hash = `#/payments?payment=${row.dataset.payment}`;
     });
   });
 }
@@ -279,19 +300,19 @@ function statCard(label, value, meta, iconName, tone) {
 
 function renderStatusProgress(items, total) {
   const labels = {
-    pending: "Pendientes",
-    in_progress: "En proceso",
-    finished: "Finalizados",
-    cancelled: "Cancelados",
+    quote: "Presupuestos",
+    in_process: "Facturas en proceso",
+    paid: "Pagadas",
+    cancelled: "Anuladas",
   };
   const tones = {
-    pending: "amber",
-    in_progress: "blue",
-    finished: "",
+    quote: "amber",
+    in_process: "blue",
+    paid: "",
     cancelled: "slate",
   };
   if (!items.length || total <= 0) {
-    return `<div class="empty-state compact"><span class="empty-icon">${icon("services", 24)}</span><h3>Sin servicios en el período</h3><p>Registre un servicio para comenzar a medir la operación.</p></div>`;
+    return `<div class="empty-state compact"><span class="empty-icon">${icon("services", 24)}</span><h3>Sin documentos en el período</h3><p>Cree un presupuesto para comenzar a medir la operación.</p></div>`;
   }
   return `<div class="progress-list">${items
     .map((item) => {
@@ -301,7 +322,7 @@ function renderStatusProgress(items, total) {
         <div class="progress-item">
           <div class="progress-top">
             <span>${escapeHtml(labels[item.status] || item.status)}</span>
-            <span>${number(count, 0)} · ${number(share, 1)}%</span>
+            <span>${number(count, 0)} (${number(share, 1)}%)</span>
           </div>
           <div class="progress-track">
             <div class="progress-fill ${tones[item.status] || ""}" style="width:${Math.max(
@@ -315,9 +336,11 @@ function renderStatusProgress(items, total) {
     .join("")}</div>`;
 }
 
-function quickAction(route, title, subtitle, iconName) {
+function quickAction(route, title, subtitle, iconName, hash) {
   return `
-    <button type="button" class="quick-action" data-go="${route}">
+    <button type="button" class="quick-action" data-go="${route}" data-hash="${escapeHtml(
+      hash || `#/${route}`,
+    )}">
       <span class="qa-icon">${icon(iconName, 17)}</span>
       <span>
         <strong>${escapeHtml(title)}</strong>

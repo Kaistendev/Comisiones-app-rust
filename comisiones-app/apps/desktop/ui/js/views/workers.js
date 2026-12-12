@@ -58,7 +58,7 @@ export async function render(container) {
           <span class="field-label">Buscar</span>
           <span class="search-input">
             ${icon("search", 16)}
-            <input type="search" name="q" value="${escapeHtml(filters.q)}" placeholder="Nombre, teléfono o correo…" />
+            <input type="search" name="q" value="${escapeHtml(filters.q)}" placeholder="Nombre, cédula, teléfono o correo…" />
           </span>
         </label>
         <label class="field">
@@ -81,6 +81,7 @@ export async function render(container) {
             <thead>
               <tr>
                 <th>Trabajador</th>
+                <th>Cédula</th>
                 <th>Contacto</th>
                 <th class="num">Comisiones pendientes</th>
                 <th>Estado</th>
@@ -93,7 +94,7 @@ export async function render(container) {
                 page.items.length
                   ? page.items.map((worker) => workerRow(worker, balances.get(worker.id))).join("")
                   : tableEmpty(
-                      6,
+                      7,
                       "No hay trabajadores",
                       filters.q || filters.is_active !== ""
                         ? "Pruebe con otros criterios de búsqueda."
@@ -155,6 +156,13 @@ function workerRow(worker, balance) {
         <span class="cell-main">${escapeHtml(worker.name)}</span>
         ${worker.email ? `<span class="cell-sub">${escapeHtml(worker.email)}</span>` : ""}
       </td>
+      <td>
+        ${
+          worker.identification_number
+            ? `<span class="mono">${escapeHtml(worker.identification_number)}</span>`
+            : `<span class="muted">Sin registrar</span>`
+        }
+      </td>
       <td>${escapeHtml(worker.phone || "—")}</td>
       <td class="num">${money(pending, "USD")}</td>
       <td>${statusPill(worker.is_active ? "active" : "inactive")}</td>
@@ -191,6 +199,19 @@ function openForm(container, worker = null) {
         <label class="field span-2">
           <span class="field-label">Nombre <span class="req">*</span></span>
           <input name="name" value="${escapeHtml(worker?.name || "")}" required maxlength="160" autofocus />
+        </label>
+        <label class="field span-2">
+          <span class="field-label">Cédula o identificación ${
+            editing ? "" : '<span class="req">*</span>'
+          }</span>
+          <input name="identification_number" value="${escapeHtml(
+            worker?.identification_number || "",
+          )}" maxlength="30" placeholder="V-12345678" ${editing ? "" : "required"} />
+          ${
+            editing
+              ? `<span class="field-help">Puede completarla si el trabajador aún no la tenía registrada.</span>`
+              : ""
+          }
         </label>
         <label class="field">
           <span class="field-label">Teléfono</span>
@@ -229,8 +250,13 @@ function openForm(container, worker = null) {
       async function submit() {
         const data = new FormData(form);
         const name = clean(data.get("name"));
+        const identification = clean(data.get("identification_number"));
         if (!name) {
           toast("El nombre del trabajador es obligatorio", "error");
+          return;
+        }
+        if (!editing && !identification) {
+          toast("La cédula del trabajador es obligatoria", "error");
           return;
         }
         const payload = {
@@ -238,6 +264,7 @@ function openForm(container, worker = null) {
           phone: clean(data.get("phone")),
           email: clean(data.get("email")),
         };
+        if (identification) payload.identification_number = identification;
         if (editing) {
           payload.is_active = qs('input[name="is_active"]', form)?.checked ?? true;
         }

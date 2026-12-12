@@ -2,8 +2,8 @@ use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
 use servitec_contracts::{
     CommissionReport, CommissionReportRow, CurrencyTotal, DashboardReport, DateRangeQuery,
-    MethodRevenueRow, RevenueReport, RevenueRow, ServiceReport, ServiceReportRow,
-    SettlementReport, SettlementReportRow, StatusCount,
+    MethodRevenueRow, RevenueReport, RevenueRow, ServiceReport, ServiceReportRow, SettlementReport,
+    SettlementReportRow, StatusCount,
 };
 use sqlx::PgPool;
 
@@ -11,16 +11,15 @@ use crate::error::ApiResult;
 
 fn resolve_range(query: &DateRangeQuery) -> (NaiveDate, NaiveDate) {
     let today = chrono::Local::now().date_naive();
-    let from = query
-        .from
-        .unwrap_or_else(|| NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today));
+    let from = query.from.unwrap_or_else(|| {
+        NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
+    });
     let to = query.to.unwrap_or(today);
     if from > to {
         return (to, from);
     }
     (from, to)
 }
-
 
 pub async fn dashboard(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<DashboardReport> {
     let (from, to) = resolve_range(query);
@@ -106,7 +105,8 @@ pub async fn dashboard(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Dashb
                     COALESCE((SELECT sum(ca.amount_usd) FROM commission_adjustments ca WHERE ca.commission_id = c.id), 0) AS adjusted,
                     COALESCE((SELECT sum(sd.amount_usd) FROM settlement_details sd
                               JOIN settlements st ON st.id = sd.settlement_id
-                              WHERE sd.commission_id = c.id AND st.status = 'confirmed'), 0) AS settled
+                              WHERE sd.commission_id = c.id AND sd.is_active
+                                AND st.status = 'paid'), 0) AS settled
              FROM commissions c
              WHERE c.status <> 'reversed' AND c.generated_at::date BETWEEN $1 AND $2
          ) x",
@@ -118,7 +118,7 @@ pub async fn dashboard(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Dashb
 
     let settlements_paid_usd: Decimal = sqlx::query_scalar(
         "SELECT COALESCE(sum(total_amount_usd), 0) FROM settlements
-         WHERE status = 'confirmed' AND settlement_date BETWEEN $1 AND $2",
+         WHERE status = 'paid' AND COALESCE(paid_date, settlement_date) BETWEEN $1 AND $2",
     )
     .bind(from)
     .bind(to)
@@ -174,11 +174,13 @@ pub async fn revenue(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Revenue
     .fetch_all(pool)
     .await?
     .into_iter()
-    .map(|(method_name, payment_count, usd_amount)| MethodRevenueRow {
-        method_name,
-        payment_count,
-        usd_amount,
-    })
+    .map(
+        |(method_name, payment_count, usd_amount)| MethodRevenueRow {
+            method_name,
+            payment_count,
+            usd_amount,
+        },
+    )
     .collect();
     Ok(RevenueReport {
         from,
@@ -233,13 +235,15 @@ async fn service_group(
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(label, count, agreed_usd, collected_usd)| ServiceReportRow {
-            label,
-            count,
-            agreed_usd,
-            collected_usd,
-            pending_usd: (agreed_usd - collected_usd).max(Decimal::ZERO),
-        })
+        .map(
+            |(label, count, agreed_usd, collected_usd)| ServiceReportRow {
+                label,
+                count,
+                agreed_usd,
+                collected_usd,
+                pending_usd: (agreed_usd - collected_usd).max(Decimal::ZERO),
+            },
+        )
         .collect())
 }
 
@@ -256,7 +260,7 @@ pub async fn commissions(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Com
          LEFT JOIN LATERAL (
              SELECT COALESCE(sum(sd.amount_usd), 0) AS settled_usd
              FROM settlement_details sd JOIN settlements st ON st.id = sd.settlement_id
-             WHERE sd.commission_id = c.id AND st.status = 'confirmed'
+             WHERE sd.commission_id = c.id AND sd.is_active AND st.status = 'paid'
          ) settled ON TRUE
          GROUP BY w.id, w.name
          HAVING count(c.id) > 0
@@ -268,27 +272,43 @@ pub async fn commissions(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Com
     .await?;
     let rows = rows
         .into_iter()
-        .map(|(worker_id, worker_name, generated_usd, settled_usd, commission_count)| {
-            CommissionReportRow {
-                worker_id,
-                worker_name,
-                generated_usd,
-                settled_usd,
-                pending_usd: (generated_usd - settled_usd).max(Decimal::ZERO),
-                commission_count,
-            }
-        })
+        .map(
+            |(worker_id, worker_name, generated_usd, settled_usd, commission_count)| {
+                CommissionReportRow {
+                    worker_id,
+                    worker_name,
+                    generated_usd,
+                    settled_usd,
+                    pending_usd: (generated_usd - settled_usd).max(Decimal::ZERO),
+                    commission_count,
+                }
+            },
+        )
         .collect();
     Ok(CommissionReport { from, to, rows })
 }
 
 pub async fn settlements(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<SettlementReport> {
     let (from, to) = resolve_range(query);
-    let rows = sqlx::query_as::<_, (String, String, NaiveDate, String, Decimal, Decimal, String)>(
-        "SELECT st.settlement_number, w.name, st.settlement_date, c.code,
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            NaiveDate,
+            NaiveDate,
+            NaiveDate,
+            String,
+            Decimal,
+            Decimal,
+            String,
+        ),
+    >(
+        "SELECT st.settlement_number,
+                COALESCE(st.period_start, st.settlement_date) AS period_start,
+                COALESCE(st.period_end, st.settlement_date) AS period_end,
+                st.settlement_date, c.code,
                 st.total_amount, st.total_amount_usd, st.status
          FROM settlements st
-         JOIN workers w ON w.id = st.worker_id
          JOIN currencies c ON c.id = st.currency_id
          WHERE st.settlement_date BETWEEN $1 AND $2
          ORDER BY st.settlement_date DESC, st.created_at DESC",
@@ -299,7 +319,7 @@ pub async fn settlements(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Set
     .await?;
     let total_usd = sqlx::query_scalar::<_, Decimal>(
         "SELECT COALESCE(sum(total_amount_usd), 0) FROM settlements
-         WHERE status = 'confirmed' AND settlement_date BETWEEN $1 AND $2",
+         WHERE status = 'paid' AND COALESCE(paid_date, settlement_date) BETWEEN $1 AND $2",
     )
     .bind(from)
     .bind(to)
@@ -313,7 +333,8 @@ pub async fn settlements(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Set
             .map(
                 |(
                     settlement_number,
-                    worker_name,
+                    period_start,
+                    period_end,
                     settlement_date,
                     currency_code,
                     total_amount,
@@ -321,7 +342,8 @@ pub async fn settlements(pool: &PgPool, query: &DateRangeQuery) -> ApiResult<Set
                     status,
                 )| SettlementReportRow {
                     settlement_number,
-                    worker_name,
+                    period_start,
+                    period_end,
                     settlement_date,
                     currency_code,
                     total_amount,

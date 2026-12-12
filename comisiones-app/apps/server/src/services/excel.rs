@@ -6,7 +6,7 @@ use chrono::{Duration, NaiveDate};
 use rust_decimal::Decimal;
 use servitec_contracts::{
     ImportConfirmRequest, ImportPreview, ImportResult, ImportRowPreview, ImportRowStatus,
-    ListImportsQuery, ImportSummary, Page,
+    ImportSummary, ListImportsQuery, Page,
 };
 use servitec_money::{round_money, to_usd};
 use sqlx::PgPool;
@@ -17,18 +17,50 @@ use crate::error::{ApiError, ApiResult};
 use super::super::repositories::{audit, pagination};
 
 const HEADER_ALIASES: &[(&str, &[&str])] = &[
-    ("customer", &["nombredelcliente", "cliente", "nombrecliente", "nombredelcliente"]),
+    (
+        "customer",
+        &[
+            "nombredelcliente",
+            "cliente",
+            "nombrecliente",
+            "nombredelcliente",
+        ],
+    ),
     ("date", &["fecha", "fechaservicio", "fechadel servicio"]),
     ("note", &["numerodenota", "numeronota", "nota", "nodenota"]),
-    ("order", &["numeropedido", "numerodepedido", "pedido", "nopedido"]),
+    (
+        "order",
+        &["numeropedido", "numerodepedido", "pedido", "nopedido"],
+    ),
     (
         "description",
-        &["descripciondelservicio", "descripcionservicio", "descripcion", "servicio", "detalle"],
+        &[
+            "descripciondelservicio",
+            "descripcionservicio",
+            "descripcion",
+            "servicio",
+            "detalle",
+        ],
     ),
-    ("method", &["metododepago", "metodopago", "forma de pago", "formadepago"]),
+    (
+        "method",
+        &["metododepago", "metodopago", "forma de pago", "formadepago"],
+    ),
     ("reference", &["referencia", "ref"]),
-    ("amount_bs", &["montobs", "montoenbs", "montoenbolivares", "bolivares", "montobolivares"]),
-    ("amount_usd", &["montousd", "monto", "dolares", "montodolares", "montousd"]),
+    (
+        "amount_bs",
+        &[
+            "montobs",
+            "montoenbs",
+            "montoenbolivares",
+            "bolivares",
+            "montobolivares",
+        ],
+    ),
+    (
+        "amount_usd",
+        &["montousd", "monto", "dolares", "montodolares", "montousd"],
+    ),
 ];
 
 struct ColumnMap {
@@ -194,14 +226,16 @@ pub async fn confirm(
     .fetch_one(pool)
     .await?;
     for stored_row in stored {
-        let mut preview: ImportRowPreview =
-            serde_json::from_value(stored_row.normalized_data).map_err(|error| {
+        let mut preview: ImportRowPreview = serde_json::from_value(stored_row.normalized_data)
+            .map_err(|error| {
                 ApiError::internal(format!("Fila de importación inválida: {error}"))
             })?;
         if let Some(filter) = &request_id {
             if !filter.contains(&(stored_row.source_row_number as i64)) {
                 skipped += 1;
-                preview.warnings.push("Fila no seleccionada para importar".to_string());
+                preview
+                    .warnings
+                    .push("Fila no seleccionada para importar".to_string());
                 result_rows.push(preview);
                 continue;
             }
@@ -225,7 +259,9 @@ pub async fn confirm(
             Some(date) => date,
             None => {
                 preview.status = ImportRowStatus::Error;
-                preview.errors.push("Fecha de servicio inválida o ausente".to_string());
+                preview
+                    .errors
+                    .push("Fecha de servicio inválida o ausente".to_string());
                 errors += 1;
                 result_rows.push(preview);
                 continue;
@@ -235,7 +271,9 @@ pub async fn confirm(
             Some(value) if !value.trim().is_empty() => value.trim().to_string(),
             _ => {
                 preview.status = ImportRowStatus::Error;
-                preview.errors.push("Descripción del servicio vacía".to_string());
+                preview
+                    .errors
+                    .push("Descripción del servicio vacía".to_string());
                 errors += 1;
                 result_rows.push(preview);
                 continue;
@@ -290,21 +328,36 @@ pub async fn confirm(
             preview.amount_usd,
         )
         .await?;
-        let (agreed_currency, agreed_amount, agreed_rate, agreed_usd) =
-            match payment_currency {
-                Some(currency) => (
-                    Some(currency),
-                    Some(payment_amount),
-                    payment_rate,
-                    payment_usd,
-                ),
-                None => (None, None, None, None),
-            };
+        let (agreed_currency, agreed_amount, agreed_rate, agreed_usd) = match payment_currency {
+            Some(currency) => (
+                Some(currency),
+                Some(payment_amount),
+                payment_rate,
+                payment_usd,
+            ),
+            None => (None, None, None, None),
+        };
+        let service_status = if payment_currency.is_some() {
+            "paid"
+        } else {
+            "quote"
+        };
+        let invoice_number: Option<String> = if payment_currency.is_some() {
+            Some(
+                sqlx::query_scalar(
+                    "SELECT 'FAC-' || lpad(nextval('invoice_number_seq')::text, 6, '0')",
+                )
+                .fetch_one(&mut *tx)
+                .await?,
+            )
+        } else {
+            None
+        };
         let service_id: Uuid = sqlx::query_scalar(
             "INSERT INTO services (customer_id, service_type_id, service_date, note_number, order_number,
                                    description, agreed_amount, agreed_currency_id, agreed_exchange_rate,
-                                   agreed_usd, status, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'finished', $11) RETURNING id",
+                                   agreed_usd, status, invoice_number, invoice_date, paid_date, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14) RETURNING id",
         )
         .bind(customer_id)
         .bind(service_type_id)
@@ -316,8 +369,26 @@ pub async fn confirm(
         .bind(agreed_currency)
         .bind(agreed_rate)
         .bind(agreed_usd)
+        .bind(service_status)
+        .bind(&invoice_number)
+        .bind(if payment_currency.is_some() {
+            Some(service_date)
+        } else {
+            None
+        })
         .bind(user_id)
         .fetch_one(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO service_items
+                (service_id, service_type_id, description, quantity, unit_price, amount, position)
+             VALUES ($1, $2, $3, 1, $4, $4, 0)",
+        )
+        .bind(service_id)
+        .bind(service_type_id)
+        .bind(&description)
+        .bind(agreed_amount.unwrap_or(Decimal::ZERO))
+        .execute(&mut *tx)
         .await?;
         services_created += 1;
         let mut payment_id = None;
@@ -329,24 +400,22 @@ pub async fn confirm(
             {
                 Some(id) => id,
                 None => {
-                    preview.warnings.push(
-                        "Método de pago no reconocido; se usó 'Otros'".to_string(),
-                    );
+                    preview
+                        .warnings
+                        .push("Método de pago no reconocido; se usó 'Otros'".to_string());
                     methods
                         .get("otros")
                         .copied()
                         .or_else(|| methods.values().next().copied())
-                        .ok_or_else(|| {
-                            ApiError::conflict("No hay métodos de pago configurados")
-                        })?
+                        .ok_or_else(|| ApiError::conflict("No hay métodos de pago configurados"))?
                 }
             };
             let usd_for_payment = payment_usd.unwrap_or(Decimal::ZERO);
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO payments (payment_date, payment_method_id, currency_id, original_amount,
                                        applied_exchange_rate, usd_equivalent, reference, status,
-                                       is_historical, created_by, confirmed_by, confirmed_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'confirmed', TRUE, $8, $8, now()) RETURNING id",
+                                       is_historical, service_id, created_by, confirmed_by, confirmed_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'confirmed', TRUE, $8, $9, $9, now()) RETURNING id",
             )
             .bind(service_date)
             .bind(method_id)
@@ -359,6 +428,7 @@ pub async fn confirm(
                 None
             })
             .bind(&preview.reference)
+            .bind(service_id)
             .bind(user_id)
             .fetch_one(&mut *tx)
             .await?;
@@ -404,7 +474,12 @@ pub async fn confirm(
     )
     .bind(import_id)
     .bind(imported)
-    .bind(result_rows.iter().filter(|row| row.status == ImportRowStatus::Warning || !row.warnings.is_empty()).count() as i64)
+    .bind(
+        result_rows
+            .iter()
+            .filter(|row| row.status == ImportRowStatus::Warning || !row.warnings.is_empty())
+            .count() as i64,
+    )
     .bind(errors)
     .bind(format!(
         "Importadas {imported} filas; {skipped} omitidas; {errors} con error"
@@ -438,12 +513,29 @@ pub async fn confirm(
     })
 }
 
-pub async fn list_imports(pool: &PgPool, query: &ListImportsQuery) -> ApiResult<Page<ImportSummary>> {
+pub async fn list_imports(
+    pool: &PgPool,
+    query: &ListImportsQuery,
+) -> ApiResult<Page<ImportSummary>> {
     let (page, page_size, offset) = pagination(query.page, query.page_size);
     let total: i64 = sqlx::query_scalar("SELECT count(*) FROM excel_imports")
         .fetch_one(pool)
         .await?;
-    let rows = sqlx::query_as::<_, (Uuid, String, String, i32, i32, i32, i32, Option<Uuid>, chrono::DateTime<chrono::Utc>, Option<String>)>(
+    let rows = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            String,
+            i32,
+            i32,
+            i32,
+            i32,
+            Option<Uuid>,
+            chrono::DateTime<chrono::Utc>,
+            Option<String>,
+        ),
+    >(
         "SELECT id, file_name, status, total_rows, successful_rows, warning_rows, error_rows,
                 imported_by, imported_at, notes
          FROM excel_imports ORDER BY imported_at DESC LIMIT $1 OFFSET $2",
@@ -496,8 +588,9 @@ struct ParsedWorkbook {
 
 fn parse_workbook(bytes: &[u8]) -> ApiResult<ParsedWorkbook> {
     let cursor = Cursor::new(bytes.to_vec());
-    let mut workbook = open_workbook_auto_from_rs(cursor)
-        .map_err(|error| ApiError::bad_request(format!("No se pudo leer el archivo Excel: {error}")))?;
+    let mut workbook = open_workbook_auto_from_rs(cursor).map_err(|error| {
+        ApiError::bad_request(format!("No se pudo leer el archivo Excel: {error}"))
+    })?;
     let sheet_names = workbook.sheet_names().to_owned();
     let sheet_name = sheet_names
         .first()
@@ -722,7 +815,10 @@ fn map_columns(headers: &[String]) -> ColumnMap {
 }
 
 fn cell_is_empty(cell: &Data) -> bool {
-    matches!(cell, Data::Empty) || cell_as_string(cell).map(|value| value.trim().is_empty()).unwrap_or(false)
+    matches!(cell, Data::Empty)
+        || cell_as_string(cell)
+            .map(|value| value.trim().is_empty())
+            .unwrap_or(false)
 }
 
 fn cell_as_string(cell: &Data) -> Option<String> {
@@ -828,10 +924,7 @@ fn parse_date(value: &str) -> Option<NaiveDate> {
             return Some(date);
         }
     }
-    value
-        .parse::<f64>()
-        .ok()
-        .and_then(excel_serial_to_date)
+    value.parse::<f64>().ok().and_then(excel_serial_to_date)
 }
 
 async fn find_or_create_customer(
@@ -870,14 +963,12 @@ async fn resolve_import_payment(
     amount_bs: Option<Decimal>,
     amount_usd: Option<Decimal>,
 ) -> ApiResult<(Option<Uuid>, Decimal, Option<Decimal>, Option<Decimal>)> {
-    let ves_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM currencies WHERE code = 'VES'")
-            .fetch_optional(pool)
-            .await?;
-    let usd_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM currencies WHERE code = 'USD'")
-            .fetch_optional(pool)
-            .await?;
+    let ves_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM currencies WHERE code = 'VES'")
+        .fetch_optional(pool)
+        .await?;
+    let usd_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM currencies WHERE code = 'USD'")
+        .fetch_optional(pool)
+        .await?;
     let ves_id = ves_id.ok_or_else(|| ApiError::internal("Falta la moneda VES"))?;
     let usd_id = usd_id.ok_or_else(|| ApiError::internal("Falta la moneda USD"))?;
     match (amount_bs, amount_usd) {
@@ -917,10 +1008,9 @@ async fn latest_rate(
 }
 
 async fn payment_method_lookup(pool: &PgPool) -> ApiResult<HashMap<String, Uuid>> {
-    let rows =
-        sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM payment_methods")
-            .fetch_all(pool)
-            .await?;
+    let rows = sqlx::query_as::<_, (Uuid, String)>("SELECT id, name FROM payment_methods")
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|(id, name)| (normalize(&name), id))
@@ -936,12 +1026,10 @@ async fn default_service_type(pool: &PgPool) -> ApiResult<Uuid> {
     if let Some(id) = preferred {
         return Ok(id);
     }
-    sqlx::query_scalar(
-        "SELECT id FROM service_types WHERE is_active ORDER BY name LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| ApiError::conflict("No hay tipos de servicio activos para importar"))
+    sqlx::query_scalar("SELECT id FROM service_types WHERE is_active ORDER BY name LIMIT 1")
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| ApiError::conflict("No hay tipos de servicio activos para importar"))
 }
 
 fn round_rate(rate: Decimal) -> Decimal {

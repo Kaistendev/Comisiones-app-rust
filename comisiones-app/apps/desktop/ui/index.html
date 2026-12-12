@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" content="#182f2a" />
     <title>ServiTec · Gestión de comisiones</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
@@ -37,9 +37,9 @@
             decimal y liquidar a los trabajadores con trazabilidad completa.
           </p>
           <ul class="login-points">
-            <li><span class="point-icon">01</span> Servicios y pagos en Bs y USD</li>
-            <li><span class="point-icon">02</span> Reparto 50 % empresa / 50 % trabajadores</li>
-            <li><span class="point-icon">03</span> Reportes, auditoría e importación desde Excel</li>
+            <li><span class="point-icon" aria-hidden="true">✓</span> Servicios y pagos en Bs y USD</li>
+            <li><span class="point-icon" aria-hidden="true">✓</span> Reparto 50 % empresa / 50 % trabajadores</li>
+            <li><span class="point-icon" aria-hidden="true">✓</span> Reportes, auditoría e importación desde Excel</li>
           </ul>
         </div>
         <div class="login-art-footer">
@@ -49,9 +49,16 @@
       </div>
 
       <div class="login-form-wrap">
+        <div class="login-brand login-mobile-brand">
+          <span class="brand-mark brand-mark-lg">S</span>
+          <div>
+            <strong>ServiTec</strong>
+            <span>Gestión de comisiones</span>
+          </div>
+        </div>
         <form id="login-form" class="login-card" autocomplete="on">
           <div class="login-card-head">
-            <span class="eyebrow">Acceso al sistema</span>
+            <span class="login-context">Acceso al sistema</span>
             <h2>Iniciar sesión</h2>
             <p>Ingrese sus credenciales para continuar.</p>
           </div>
@@ -59,7 +66,7 @@
           <label class="field">
             <span class="field-label">Usuario</span>
             <span class="input-wrap">
-              <span class="input-icon" data-icon="customers"></span>
+            <!-- <span class="input-icon" data-icon="shield"></span>-->
               <input id="login-username" name="username" type="text" autocomplete="username" placeholder="admin" required />
             </span>
           </label>
@@ -67,7 +74,7 @@
           <label class="field">
             <span class="field-label">Contraseña</span>
             <span class="input-wrap">
-              <span class="input-icon" data-icon="shield"></span>
+              <!--<span class="input-icon" data-icon="shield"></span>-->
               <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required />
               <button type="button" class="input-action" id="toggle-password" aria-label="Mostrar contraseña">Ver</button>
             </span>
