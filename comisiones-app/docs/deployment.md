@@ -1,50 +1,70 @@
 # Despliegue y recuperación de ServiTec
 
-## Componentes
+## Arquitectura
 
-El servidor Rust es el único componente que se conecta a PostgreSQL. El cliente de escritorio Tauri carga la UI existente de `apps/desktop/ui` y se conecta a la dirección de API configurada en la pantalla de inicio de sesión. Varias instalaciones pueden utilizar el mismo servidor central.
+PostgreSQL se instala y mantiene por separado. En el equipo anfitrión, la aplicación de escritorio configura la conexión y registra `servitec-server.exe` como servicio de Windows; el servicio inicia con Windows y sigue activo al cerrar la ventana. El anfitrión también puede usar la aplicación como estación. Las estaciones solo guardan la URL de la API y nunca reciben credenciales PostgreSQL.
 
-## Servidor
+La configuración del anfitrión se protege con DPAPI de Windows y se guarda en `%ProgramData%\ServiTec\server-config.dpapi`; la contraseña del administrador inicial se usa para crear el usuario y se elimina antes de persistir la configuración. Solo el servicio accede a PostgreSQL. No abras el puerto PostgreSQL (`5432` o el configurado) a las estaciones.
 
-Requisitos: Rust estable compatible con la edición 2024, PostgreSQL y las herramientas cliente `pg_dump`, `pg_restore` y `psql` disponibles en `PATH`.
+## Compilar e instalar en Windows
 
-1. Cree una base de datos vacía y configure las variables de `.env.example` en el entorno del servicio; no use las credenciales de ejemplo en producción.
-2. Para permitir conexiones de otros equipos, configure `SERVITEC_BIND` en una interfaz accesible de la red privada y ajuste el firewall. Publique la API detrás de TLS antes de exponerla fuera de una red de confianza.
-3. Inicie el servidor desde la raíz del repositorio con `cargo run -p servitec-server`. La migración se ejecuta al iniciar. Compruebe `GET /api/v1/health`.
-4. Configure un secreto JWT aleatorio y una contraseña inicial única. El usuario semilla solo se crea cuando todavía no hay usuarios.
+Requisitos de compilación: Rust estable compatible con la edición 2024, el CLI de Tauri 2 y las dependencias de compilación de MSI/NSIS. En los equipos de destino se requiere Windows y WebView2 Runtime. PostgreSQL debe instalarse por separado, estar iniciado y ser accesible desde el anfitrión.
 
-La primera vez, conecte el cliente a `https://<servidor>/api/v1` (o a la URL interna protegida correspondiente) desde **Conexión al servidor** en el inicio de sesión.
-
-## Pruebas de integración
-
-Complete `DATABASE_URL` en el archivo `.env` local de la raíz del repositorio; si no existe, créelo copiando `.env.example`. El archivo `.env` local está excluido de Git. Ejecute las pruebas desde la raíz:
-
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-# Edite .env y reemplace USUARIO, CONTRASENA y los datos del servidor/base.
-cargo test -p servitec-server --test api_flow
-```
-
-Las pruebas crean un esquema temporal aleatorio en la base indicada y lo eliminan al terminar; no ejecutan sus migraciones en `public`. La cuenta necesita permisos para crear y eliminar esquemas. Use una base de pruebas y no una base de producción.
-
-## Cliente de escritorio Windows
-
-El shell Tauri reutiliza la UI web, sin conexión directa del cliente a PostgreSQL. Para iniciar la ventana durante el desarrollo:
-
-```powershell
-cargo run -p servitec-desktop
-```
-
-Para generar instaladores MSI y NSIS, instale el CLI de Tauri 2 y ejecute la compilación desde la carpeta del shell:
+Desde la raíz del repositorio, genera ambos instaladores con el script; primero compila el servidor y luego empaqueta la aplicación unificada:
 
 ```powershell
 cargo install tauri-cli --version "^2.0" --locked
-Push-Location apps\desktop\src-tauri
-cargo tauri build
-Pop-Location
+.\scripts\build-windows-installer.ps1
 ```
 
-Los instaladores se generan bajo `target/release/bundle`. En equipos de destino se requiere el WebView2 Runtime de Windows.
+Los artefactos quedan en `target\release\bundle\msi` y `target\release\bundle\nsis`. El instalador incluye cliente, servidor y hooks de servicio; no instala PostgreSQL.
+
+## Configurar el equipo anfitrión
+
+1. Instala PostgreSQL por separado e inicia el servicio de base de datos. Reserva una IP local para el anfitrión o usa un nombre de equipo resoluble en la red.
+2. Instala ServiTec y abre la aplicación. En el primer inicio selecciona **Configurar como anfitrión**. Si Windows no permite escribir en `%ProgramData%` o registrar el servicio, vuelve a ejecutar ServiTec como administrador.
+3. Indica host/puerto PostgreSQL, nombre de la base y credenciales. La cuenta necesita `CREATEDB` si la base no existe y permisos para aplicar migraciones; una base existente nunca se elimina ni se recrea. Si la cuenta no puede crear bases, pide al administrador PostgreSQL que la cree y asigne los permisos requeridos, y vuelve a probar.
+4. Define la dirección de escucha de la API, normalmente `0.0.0.0:8080` en una LAN privada. El asistente prueba PostgreSQL, crea la base solo si falta, aplica migraciones, crea el administrador inicial y registra/inicia el servicio. Usa una contraseña inicial única de al menos 12 caracteres.
+5. Permite el puerto de API elegido en el firewall **solo para el perfil/red privada y los equipos necesarios**. No abras el puerto PostgreSQL. El asistente muestra la URL que deben usar las estaciones; comprueba `http://<anfitrión>:8080/api/v1/health` desde otro equipo.
+
+En la pantalla de acceso del anfitrión puedes consultar estado, iniciar, detener, reiniciar o quitar el servicio. Quitar el servicio no elimina la configuración cifrada ni la base de datos. Administrar el servicio puede requerir permisos de administrador.
+
+No expongas HTTP directamente a Internet ni a redes no confiables. Para esos casos publica la API detrás de TLS, configura certificados y limita el firewall; la conexión PostgreSQL debe seguir accesible únicamente desde el anfitrión.
+
+## Configurar las estaciones
+
+Instala el mismo MSI o NSIS, abre ServiTec y selecciona **Conectar como estación**. Introduce la URL indicada en el anfitrión, por ejemplo `http://192.168.1.50:8080/api/v1`, y prueba la conexión. La URL se guarda en ese equipo; no introduzcas credenciales PostgreSQL. Si el anfitrión se apaga o su servicio se detiene, las estaciones pierden acceso hasta que vuelva a estar disponible.
+
+La URL también puede cambiarse desde **Conexión al servidor** en el inicio de sesión. `127.0.0.1` solo apunta al mismo equipo; para una estación usa la IP o el nombre del anfitrión.
+
+## Actualización, desinstalación y recuperación
+
+Los hooks MSI/NSIS detienen y desregistran el servicio al desinstalar una versión, y lo vuelven a registrar/iniciar al actualizar cuando ya existe configuración. La desinstalación conserva `%ProgramData%\ServiTec` y PostgreSQL; no borres la base al actualizar o retirar ServiTec. Si se quita la aplicación pero luego se reinstala en el mismo equipo, la configuración DPAPI puede reutilizarse en ese equipo.
+
+Si una actualización no logra reiniciar el servicio, abre ServiTec como administrador y usa **Instalar / iniciar** o **Reiniciar**; revisa la disponibilidad de PostgreSQL, el bind y el firewall. Si se dañó o cambió la configuración protegida, no edites el archivo DPAPI: vuelve a configurar el anfitrión. La base de datos permanece intacta y debe respaldarse antes de cambios de versión.
+
+## Desarrollo manual e integración
+
+`.env.example` es para desarrollo o para ejecutar el servidor manualmente desde el código. Copia el archivo a `.env` y sustituye los valores antes de iniciar; nunca lo uses para distribuir credenciales ni guardes secretos en el cliente.
+
+```powershell
+cargo run -p servitec-server
+```
+
+Para iniciar la UI Tauri en desarrollo, compila primero el recurso de servidor que exige su configuración y luego abre el escritorio en otra terminal:
+
+```powershell
+cargo build -p servitec-server --bin servitec-server --release
+cargo run -p servitec-desktop
+```
+
+Para probar el flujo API con PostgreSQL, completa `DATABASE_URL` en `.env` y ejecuta desde la raíz:
+
+```powershell
+cargo test -p servitec-server --test api_flow
+```
+
+Las pruebas crean un esquema temporal aleatorio y lo eliminan al terminar; usa una base de pruebas, no producción. Las pruebas PostgreSQL de aprovisionamiento permanecen ignoradas por defecto y requieren un servidor de pruebas: define `SERVITEC_PROVISIONING_TEST_HOST`, `_PORT`, `_USER` y `_PASSWORD` para creación/idempotencia y credenciales inválidas. Para el caso de permisos, define también `SERVITEC_PROVISIONING_RESTRICTED_HOST`, `_PORT`, `_USER` y `_PASSWORD` con una cuenta sin `CREATEDB`, y ejecuta los tests ignorados explícitamente.
 
 ## Respaldo
 
@@ -55,11 +75,11 @@ $env:DATABASE_URL = "postgres://usuario:clave@servidor:5432/servitec"
 .\scripts\backup-postgres.ps1
 ```
 
-Para automatizarlo en Windows, programe el script en el Programador de tareas bajo una cuenta restringida que tenga acceso a PostgreSQL y defina `DATABASE_URL` de forma segura para esa cuenta. Aplique una política de retención y almacene copias fuera del servidor; el script no elimina respaldos anteriores.
+Para automatizarlo, programa el script bajo una cuenta restringida que tenga acceso a PostgreSQL y define `DATABASE_URL` de forma segura. Aplica una política de retención y almacena copias fuera del anfitrión.
 
 ## Restauración
 
-Restaure primero en una base de datos vacía, preferiblemente en un entorno de recuperación aislado. La herramienta verifica el archivo y rechaza destinos que ya tengan tablas de usuario. No restaura ni modifica una base existente.
+Restaura primero en una base vacía, preferiblemente en un entorno aislado. La herramienta verifica el archivo y rechaza destinos que ya tengan tablas de usuario; no modifica una base existente.
 
 ```powershell
 $restoreUrl = "postgres://usuario:clave@servidor:5432/servitec_recuperacion"
@@ -69,4 +89,4 @@ $restoreUrl = "postgres://usuario:clave@servidor:5432/servitec_recuperacion"
   -IUnderstandTargetDatabaseMustBeEmpty
 ```
 
-Después de una restauración de ensayo, inicie ServiTec contra la base recuperada y compruebe el estado de salud, el inicio de sesión y los datos de operaciones/reportes antes de considerar válido el respaldo. Mantenga la base original intacta hasta completar estas verificaciones.
+Después de una restauración de ensayo, configura ServiTec contra la base recuperada y comprueba `/api/v1/health`, el inicio de sesión y los datos antes de considerar válido el respaldo. Mantén intacta la base original hasta completar esas verificaciones.

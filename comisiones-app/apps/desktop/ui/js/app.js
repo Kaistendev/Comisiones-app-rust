@@ -88,6 +88,271 @@ const VIEWS = {
 
 let currentRender = 0;
 let booted = false;
+const INSTALLATION_MODE_KEY = "servitec.installationMode";
+
+function nativeInvoke(command, args = {}) {
+  const invoke = globalThis.__TAURI__?.core?.invoke;
+  if (!invoke) throw new Error("Los comandos de configuración solo están disponibles en la aplicación de escritorio.");
+  return invoke(command, args);
+}
+
+function errorMessage(error) {
+  return error?.message || String(error || "Ocurrió un error inesperado");
+}
+
+function isDesktopApp() {
+  return Boolean(globalThis.__TAURI__?.core?.invoke);
+}
+
+function setInstallationMode(mode) {
+  localStorage.setItem(INSTALLATION_MODE_KEY, mode);
+}
+
+function updateHostControlsVisibility() {
+  const hostControls = qs("#host-service-controls");
+  if (hostControls) {
+    hostControls.hidden =
+      !isDesktopApp() || localStorage.getItem(INSTALLATION_MODE_KEY) !== "host";
+  }
+  const modeButton = qs("#change-installation-mode");
+  if (modeButton) modeButton.hidden = !isDesktopApp();
+}
+
+function showSetup() {
+  booted = false;
+  qs("#boot").hidden = true;
+  qs("#app-view").hidden = true;
+  qs("#login-view").hidden = true;
+  qs("#setup-view").hidden = false;
+  qs("#setup-choice").hidden = false;
+  qs("#host-setup-panel").hidden = true;
+  qs("#station-setup-panel").hidden = true;
+  const stationUrl = qs("#station-api-url");
+  if (stationUrl) stationUrl.value = state.baseUrl;
+}
+
+function showSetupResult(id, message, status = "") {
+  const result = qs(id);
+  if (!result) return;
+  result.textContent = message;
+  result.className = `setup-result${status ? ` ${status}` : ""}`;
+  result.hidden = !message;
+}
+
+function databaseSetupValues() {
+  return {
+    host: qs("#pg-host").value.trim(),
+    port: Number(qs("#pg-port").value),
+    database: qs("#pg-database").value.trim(),
+    username: qs("#pg-username").value.trim(),
+    password: qs("#pg-password").value,
+  };
+}
+
+function normalizeApiUrl(value) {
+  const url = new URL(value.trim());
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw new Error("La dirección debe comenzar con http:// o https://");
+  }
+  if (url.username || url.password) {
+    throw new Error("No incluyas credenciales en la URL de la API");
+  }
+  return url.href.replace(/\/+$/, "");
+}
+
+async function verifyStationConnection() {
+  const form = qs("#station-setup-form");
+  const input = qs("#station-api-url");
+  let url;
+  try {
+    url = normalizeApiUrl(input.value);
+    setBaseUrl(url);
+    input.value = url;
+  } catch (error) {
+    showSetupResult("#station-setup-result", errorMessage(error), "error");
+    return false;
+  }
+
+  const button = qs("#test-station");
+  showSetupResult("#station-setup-result", "Probando la conexión…");
+  setBusy(button, true, "Probando…");
+  try {
+    const health = await api.health();
+    form.dataset.verifiedUrl = url;
+    showSetupResult(
+      "#station-setup-result",
+      `Conexión correcta · ${health.service || "ServiTec"} ${health.version || ""}`,
+      "ok",
+    );
+    return true;
+  } catch (error) {
+    form.dataset.verifiedUrl = "";
+    showSetupResult("#station-setup-result", errorMessage(error), "error");
+    return false;
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+function wireSetup() {
+  if (!isDesktopApp()) return;
+
+  qs("#choose-host-mode")?.addEventListener("click", () => {
+    qs("#setup-choice").hidden = true;
+    qs("#host-setup-panel").hidden = false;
+    qs("#pg-host").focus();
+  });
+  qs("#choose-station-mode")?.addEventListener("click", () => {
+    qs("#setup-choice").hidden = true;
+    qs("#station-setup-panel").hidden = false;
+    qs("#station-api-url").focus();
+  });
+  document.querySelectorAll("[data-setup-back]").forEach((button) => {
+    button.addEventListener("click", () => {
+      qs("#setup-choice").hidden = false;
+      qs("#host-setup-panel").hidden = true;
+      qs("#station-setup-panel").hidden = true;
+    });
+  });
+
+  qs("#test-postgres")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    showSetupResult("#host-setup-result", "Probando la conexión a PostgreSQL…");
+    setBusy(button, true, "Probando…");
+    try {
+      await nativeInvoke("test_postgres_connection", { setup: databaseSetupValues() });
+      showSetupResult("#host-setup-result", "Conexión correcta. La base puede prepararse desde este equipo.", "ok");
+    } catch (error) {
+      showSetupResult("#host-setup-result", errorMessage(error), "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  qs("#host-setup-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+    const button = qs("#configure-host-submit");
+    showSetupResult(
+      "#host-setup-result",
+      "Preparando la base y aplicando migraciones. No cierres ServiTec durante este proceso…",
+    );
+    setBusy(button, true, "Preparando…");
+    try {
+      const result = await nativeInvoke("configure_host", {
+        setup: databaseSetupValues(),
+        bindAddress: qs("#server-bind").value.trim(),
+        adminUsername: qs("#initial-admin-username").value.trim(),
+        adminPassword: qs("#initial-admin-password").value,
+        adminName: qs("#initial-admin-name").value.trim(),
+      });
+      setInstallationMode("host");
+      setBaseUrl(result.stationUrl);
+      qs("#server-url").value = state.baseUrl;
+      qs("#pg-password").value = "";
+      qs("#initial-admin-password").value = "";
+      updateServerHint();
+      showLogin();
+      qs("#host-service-controls").open = true;
+      await refreshHostServiceControls();
+      toast(
+        result.databaseCreated
+          ? "Base creada y servicio iniciado correctamente"
+          : "Base existente preparada y servicio iniciado correctamente",
+        "success",
+      );
+    } catch (error) {
+      showSetupResult("#host-setup-result", errorMessage(error), "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  qs("#test-station")?.addEventListener("click", verifyStationConnection);
+  qs("#station-setup-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!event.currentTarget.reportValidity()) return;
+    let url;
+    try {
+      url = normalizeApiUrl(qs("#station-api-url").value);
+    } catch (error) {
+      showSetupResult("#station-setup-result", errorMessage(error), "error");
+      return;
+    }
+    if (event.currentTarget.dataset.verifiedUrl !== url && !(await verifyStationConnection())) return;
+    setInstallationMode("station");
+    updateHostControlsVisibility();
+    showLogin();
+  });
+
+  qs("#change-installation-mode")?.addEventListener("click", showSetup);
+}
+
+async function refreshHostServiceControls() {
+  if (!isDesktopApp() || localStorage.getItem(INSTALLATION_MODE_KEY) !== "host") return;
+  try {
+    const status = await nativeInvoke("get_server_service_status");
+    qs("#host-service-state").textContent = status.state;
+    qs("#host-station-url").textContent = status.stationUrl || "No se pudo determinar la dirección";
+    const error = qs("#host-service-error");
+    error.textContent = status.lastError || "";
+    error.hidden = !status.lastError;
+    qs("#install-host-service").hidden = status.installed;
+    qs('[data-service-action="start"]').disabled = !status.installed || status.state === "En ejecución";
+    qs('[data-service-action="stop"]').disabled = !status.installed || status.state !== "En ejecución";
+    qs('[data-service-action="restart"]').disabled = !status.installed;
+    qs("#remove-host-service").disabled = !status.installed;
+  } catch (error) {
+    qs("#host-service-state").textContent = "No disponible";
+    const message = qs("#host-service-error");
+    message.textContent = errorMessage(error);
+    message.hidden = false;
+  }
+}
+
+async function runHostServiceAction(command, button) {
+  setBusy(button, true, "Aplicando…");
+  try {
+    await nativeInvoke(command);
+    await refreshHostServiceControls();
+  } catch (error) {
+    const message = qs("#host-service-error");
+    message.textContent = errorMessage(error);
+    message.hidden = false;
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+function wireHostServiceControls() {
+  qs("#install-host-service")?.addEventListener("click", (event) => {
+    runHostServiceAction("install_server_service", event.currentTarget);
+  });
+  qs("#refresh-host-service")?.addEventListener("click", (event) => {
+    runHostServiceAction("get_server_service_status", event.currentTarget);
+  });
+  qs("#remove-host-service")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const accepted = await confirmDialog({
+      title: "Quitar el servicio anfitrión",
+      message: "Se detendrá y desregistrará el servicio de Windows. La configuración protegida y la base de PostgreSQL no se eliminarán.",
+      confirmText: "Quitar servicio",
+      danger: true,
+    });
+    if (accepted) runHostServiceAction("uninstall_server_service", button);
+  });
+  document.querySelectorAll("[data-service-action]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      const command = {
+        start: "start_server_service",
+        stop: "stop_server_service",
+        restart: "restart_server_service",
+      }[event.currentTarget.dataset.serviceAction];
+      if (command) runHostServiceAction(command, event.currentTarget);
+    });
+  });
+}
 
 function wireIcons() {
   document.querySelectorAll("[data-icon]").forEach((node) => {
@@ -126,7 +391,9 @@ function showLogin(message = "") {
   booted = false;
   qs("#boot").hidden = true;
   qs("#app-view").hidden = true;
+  qs("#setup-view").hidden = true;
   qs("#login-view").hidden = false;
+  updateHostControlsVisibility();
   const error = qs("#login-error");
   if (message) {
     error.textContent = message;
@@ -375,6 +642,8 @@ async function logout() {
 
 async function bootstrap() {
   wireIcons();
+  wireSetup();
+  wireHostServiceControls();
   wireLogin();
   updateServerHint();
   qs("#logout-button")?.addEventListener("click", logout);
@@ -394,6 +663,25 @@ async function bootstrap() {
       event.preventDefault();
     }
   });
+  if (isDesktopApp()) {
+    let hasHostConfiguration = false;
+    try {
+      hasHostConfiguration = await nativeInvoke("has_host_configuration");
+    } catch {
+      hasHostConfiguration = false;
+    }
+    let mode = localStorage.getItem(INSTALLATION_MODE_KEY);
+    if (hasHostConfiguration && !mode) {
+      mode = "host";
+      setInstallationMode(mode);
+    }
+    if (!hasHostConfiguration && mode !== "station") {
+      showSetup();
+      return;
+    }
+    updateHostControlsVisibility();
+    if (hasHostConfiguration && mode === "host") await refreshHostServiceControls();
+  }
   if (isAuthenticated()) {
     await enterApp();
   } else {

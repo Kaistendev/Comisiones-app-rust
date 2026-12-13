@@ -1,11 +1,14 @@
 pub mod api;
 pub mod auth;
 pub mod config;
+pub mod config_store;
 pub mod error;
+pub mod provisioning;
 pub mod repositories;
+pub mod service;
 pub mod services;
 
-use std::{env, net::SocketAddr, sync::Arc};
+use std::{env, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::Router;
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -29,6 +32,7 @@ impl AppState {
     pub async fn connect(config: Config) -> anyhow::Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(10)
+            .acquire_timeout(Duration::from_secs(15))
             .connect(&config.database_url)
             .await?;
         MIGRATOR.run(&pool).await?;
@@ -96,13 +100,20 @@ fn build_cors(config: &Config) -> CorsLayer {
 }
 
 pub async fn serve(state: AppState) -> anyhow::Result<()> {
+    serve_with_shutdown(state, shutdown_signal()).await
+}
+
+pub async fn serve_with_shutdown<F>(state: AppState, shutdown: F) -> anyhow::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     let router = build_router(state.clone());
     let bind = state.config.bind.clone();
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     let addr: SocketAddr = listener.local_addr()?;
     tracing::info!("ServiTec escuchando en http://{addr}");
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown)
         .await?;
     Ok(())
 }

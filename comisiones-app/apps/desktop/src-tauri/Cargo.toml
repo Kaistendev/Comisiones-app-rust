@@ -10,4 +10,6 @@ build = "build.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+servitec-server = { path = "../../server" }
+serde.workspace = true
 tauri = { version = "2", features = [] }

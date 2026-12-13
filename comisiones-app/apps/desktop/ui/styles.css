@@ -461,6 +461,98 @@ button:disabled {
   font-size: 13px;
 }
 
+.setup-form-wrap {
+  align-items: start;
+  overflow-y: auto;
+}
+
+.setup-card {
+  width: min(100%, 620px);
+}
+
+.setup-card .login-card-head {
+  margin-bottom: 20px;
+}
+
+.setup-options,
+.setup-fields {
+  display: grid;
+  gap: 14px;
+}
+
+.setup-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.setup-fields .field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.setup-field-wide {
+  grid-column: 1 / -1;
+}
+
+.setup-back {
+  margin-bottom: 18px;
+}
+
+.setup-actions,
+.service-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 18px;
+}
+
+.setup-actions .btn {
+  min-height: 42px;
+}
+
+.setup-result {
+  margin-top: 16px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.setup-result.ok {
+  border-color: #b7d7c0;
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.setup-result.error,
+.service-error {
+  color: var(--danger);
+}
+
+.service-error {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.service-actions {
+  justify-content: flex-start;
+}
+
+.setup-mode-change {
+  display: block;
+  margin: 10px auto 0;
+}
+
+#host-station-url {
+  overflow-wrap: anywhere;
+  color: var(--brand-ink);
+  font-family: var(--mono);
+}
+
 /* ---------------------------------------------------------------- app ----- */
 .app-view {
   min-height: 100vh;
@@ -2272,6 +2364,10 @@ input[type="radio"] {
     gap: clamp(28px, 6vh, 46px);
     padding: clamp(24px, 6vw, 56px);
   }
+  .setup-form-wrap {
+    justify-content: flex-start;
+    overflow-y: auto;
+  }
   .login-mobile-brand {
     display: flex;
     align-items: center;
@@ -2340,6 +2436,18 @@ input[type="radio"] {
   }
   .login-card {
     padding: 28px 22px;
+  }
+  .setup-fields {
+    grid-template-columns: 1fr;
+  }
+  .setup-field-wide {
+    grid-column: auto;
+  }
+  .setup-actions {
+    flex-direction: column-reverse;
+  }
+  .setup-actions .btn {
+    width: 100%;
   }
   .stat-card {
     grid-column: span 12;

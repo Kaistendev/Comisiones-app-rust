@@ -1,6 +1,9 @@
 use std::env;
 
-#[derive(Debug, Clone)]
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
     pub bind: String,
     pub database_url: String,
@@ -15,14 +18,24 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn load_persisted() -> anyhow::Result<Self> {
+        crate::config_store::load()
+    }
+
+    pub fn save_persisted(&self) -> anyhow::Result<()> {
+        crate::config_store::save(self)
+    }
+
+    pub fn clear_seed_admin_password(&mut self) {
+        self.seed_admin_password.zeroize();
+    }
+
     pub fn from_env() -> anyhow::Result<Self> {
         dotenvy::dotenv().ok();
-        let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgres://postgres@127.0.0.1:5433/servitec".to_string()
-        });
-        let jwt_secret = env::var("JWT_SECRET").unwrap_or_else(|_| {
-            "dev-secret-servitec-cambiar-en-produccion-1234567890".to_string()
-        });
+        let database_url = env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgres://postgres@127.0.0.1:5433/servitec".to_string());
+        let jwt_secret = env::var("JWT_SECRET")
+            .unwrap_or_else(|_| "dev-secret-servitec-cambiar-en-produccion-1234567890".to_string());
         let cors = env::var("CORS_ALLOWED_ORIGINS").unwrap_or_else(|_| {
             "tauri://localhost,http://tauri.localhost,http://localhost:8080,http://127.0.0.1:8080"
                 .to_string()

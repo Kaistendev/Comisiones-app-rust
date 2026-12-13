@@ -21,6 +21,120 @@
       <span class="spinner spinner-lg"></span>
     </div>
 
+    <section id="setup-view" class="login-view" hidden aria-labelledby="setup-title">
+      <div class="login-art">
+        <div class="login-art-inner">
+          <div class="login-brand">
+            <span class="brand-mark brand-mark-lg">S</span>
+            <div>
+              <strong>ServiTec</strong>
+              <span>Gestión de comisiones</span>
+            </div>
+          </div>
+          <h1>Un sistema, un equipo anfitrión y todas tus estaciones.</h1>
+          <p>PostgreSQL se instala por separado. El anfitrión administra la base y el servicio; las demás computadoras solo se conectan por la API.</p>
+          <ul class="login-points">
+            <li><span class="point-icon" aria-hidden="true">✓</span> La base solo se crea si todavía no existe</li>
+            <li><span class="point-icon" aria-hidden="true">✓</span> Las credenciales quedan protegidas en el anfitrión</li>
+            <li><span class="point-icon" aria-hidden="true">✓</span> Las estaciones no reciben credenciales PostgreSQL</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="login-form-wrap setup-form-wrap">
+        <div class="login-card setup-card">
+          <div id="setup-choice">
+            <div class="login-card-head">
+              <span class="login-context">Primer inicio</span>
+              <h2 id="setup-title">¿Cómo usarás este equipo?</h2>
+              <p>Elige si esta computadora alojará el servidor o se conectará a otro equipo.</p>
+            </div>
+            <div class="setup-options">
+              <button type="button" class="btn btn-primary btn-block" id="choose-host-mode">Configurar como anfitrión</button>
+              <button type="button" class="btn btn-secondary btn-block" id="choose-station-mode">Conectar como estación</button>
+            </div>
+          </div>
+
+          <div id="host-setup-panel" hidden>
+            <button type="button" class="btn btn-ghost btn-sm setup-back" data-setup-back>← Cambiar modo</button>
+            <div class="login-card-head">
+              <span class="login-context">Equipo anfitrión</span>
+              <h2>Configurar PostgreSQL</h2>
+              <p>Indica la conexión existente. La aplicación probará el acceso y preparará la base ServiTec sin reemplazar una base existente.</p>
+            </div>
+            <form id="host-setup-form" autocomplete="off">
+              <div class="setup-fields">
+                <label class="field">
+                  <span class="field-label">Servidor PostgreSQL</span>
+                  <input id="pg-host" name="pg_host" type="text" value="127.0.0.1" required autocomplete="off" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Puerto</span>
+                  <input id="pg-port" name="pg_port" type="number" min="1" max="65535" value="5432" required />
+                </label>
+                <label class="field">
+                  <span class="field-label">Base de datos</span>
+                  <input id="pg-database" name="pg_database" type="text" value="servitec" maxlength="63" required autocomplete="off" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Usuario PostgreSQL</span>
+                  <input id="pg-username" name="pg_username" type="text" required autocomplete="off" />
+                </label>
+                <label class="field setup-field-wide">
+                  <span class="field-label">Contraseña PostgreSQL</span>
+                  <input id="pg-password" name="pg_password" type="password" autocomplete="new-password" />
+                  <span class="field-help">Solo se usa para la prueba y el aprovisionamiento; nunca se envía a las estaciones.</span>
+                </label>
+                <label class="field setup-field-wide">
+                  <span class="field-label">Dirección de escucha de ServiTec</span>
+                  <input id="server-bind" name="server_bind" type="text" value="0.0.0.0:8080" required spellcheck="false" />
+                  <span class="field-help">0.0.0.0:8080 permite conexiones desde la red local; limita el firewall a tu red privada. No abras el puerto PostgreSQL.</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">Usuario administrador inicial</span>
+                  <input id="initial-admin-username" name="admin_username" type="text" value="admin" required autocomplete="off" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Nombre del administrador</span>
+                  <input id="initial-admin-name" name="admin_name" type="text" value="Administrador" required autocomplete="name" />
+                </label>
+                <label class="field setup-field-wide">
+                  <span class="field-label">Contraseña del administrador</span>
+                  <input id="initial-admin-password" name="admin_password" type="password" minlength="12" required autocomplete="new-password" />
+                  <span class="field-help">Usa al menos 12 caracteres. Solo se usa al crear el administrador inicial; no se guarda en el navegador ni en la configuración del servicio.</span>
+                </label>
+              </div>
+              <div id="host-setup-result" class="setup-result" role="status" aria-live="polite" hidden></div>
+              <div class="setup-actions">
+                <button type="button" class="btn btn-ghost" id="test-postgres">Probar PostgreSQL</button>
+                <button type="submit" class="btn btn-primary" id="configure-host-submit">Preparar base e iniciar servicio</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="station-setup-panel" hidden>
+            <button type="button" class="btn btn-ghost btn-sm setup-back" data-setup-back>← Cambiar modo</button>
+            <div class="login-card-head">
+              <span class="login-context">Equipo estación</span>
+              <h2>Conectar al anfitrión</h2>
+              <p>Introduce la URL de ServiTec que te proporcionó el equipo anfitrión. Esta estación no necesita PostgreSQL.</p>
+            </div>
+            <form id="station-setup-form" autocomplete="off">
+              <label class="field">
+                <span class="field-label">Dirección de la API</span>
+                <input id="station-api-url" name="station_api_url" type="url" placeholder="http://192.168.1.50:8080/api/v1" required spellcheck="false" />
+              </label>
+              <div id="station-setup-result" class="setup-result" role="status" aria-live="polite" hidden></div>
+              <div class="setup-actions">
+                <button type="button" class="btn btn-ghost" id="test-station">Probar conexión</button>
+                <button type="submit" class="btn btn-primary" id="connect-station-submit">Continuar</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="login-view" class="login-view" hidden>
       <div class="login-art">
         <div class="login-art-inner">
@@ -86,6 +200,21 @@
             Entrar a ServiTec
           </button>
 
+          <details id="host-service-controls" class="server-settings" hidden>
+            <summary><span data-icon="server"></span> Servidor anfitrión</summary>
+            <p>Estado: <strong id="host-service-state">Desconocido</strong></p>
+            <p id="host-service-error" class="service-error" hidden></p>
+            <p class="field-help">Dirección para las estaciones: <code id="host-station-url">—</code></p>
+            <div class="service-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="install-host-service">Instalar / iniciar</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-service-action="start">Iniciar</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-service-action="stop">Detener</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-service-action="restart">Reiniciar</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="remove-host-service">Quitar servicio</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="refresh-host-service">Actualizar estado</button>
+            </div>
+          </details>
+
           <details class="server-settings">
             <summary><span data-icon="server"></span> Conexión al servidor</summary>
             <label class="field">
@@ -98,6 +227,7 @@
           </details>
 
           <p class="login-footnote">ServiTec · Cliente de escritorio y servidor central</p>
+          <button type="button" class="btn btn-ghost btn-sm setup-mode-change" id="change-installation-mode">Cambiar configuración de este equipo</button>
         </form>
       </div>
     </section>

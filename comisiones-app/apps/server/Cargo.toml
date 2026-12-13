@@ -16,6 +16,7 @@ dotenvy = "0.15"
 hex = "0.4"
 jsonwebtoken = "9"
 rand = "0.8"
+zeroize = "1"
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -37,6 +38,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid.workspace = true
 zip = "=2.2.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.7"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+] }
 
 [dev-dependencies]
 http-body-util = "0.1"

@@ -7,6 +7,7 @@
     "frontendDist": "../ui"
   },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "title": "ServiTec · Gestión de comisiones",
@@ -23,6 +24,9 @@
   "bundle": {
     "active": true,
     "targets": ["msi", "nsis"],
+    "resources": {
+      "../../../target/release/servitec-server.exe": "servitec-server.exe"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -30,6 +34,15 @@
       "icons/icon.ico"
     ],
     "shortDescription": "Gestión de servicios técnicos, pagos y comisiones",
-    "category": "Business"
+    "category": "Business",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "./windows/hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": ["./windows/servitec-service.wxs"]
+      }
+    }
   }
 }
