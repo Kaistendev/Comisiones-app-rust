@@ -51,12 +51,14 @@ Si una actualización no logra reiniciar el servicio, abre ServiTec como adminis
 cargo run -p servitec-server
 ```
 
-Para iniciar la UI Tauri en desarrollo, compila primero el recurso de servidor que exige su configuración y luego abre el escritorio en otra terminal:
+Para iniciar la UI Tauri en desarrollo, abre el servidor y el escritorio en terminales separadas; no hace falta compilar el servidor en release:
 
 ```powershell
-cargo build -p servitec-server --bin servitec-server --release
+cargo run -p servitec-server
 cargo run -p servitec-desktop
 ```
+
+El ejecutable del servidor solo se incluye en el paquete al generar instaladores: el script aplica `tauri.bundle.conf.json`, que añade `target\release\servitec-server.exe` como recurso. Si ejecutas `cargo tauri build` directamente, ese recurso no se incluye.
 
 Para probar el flujo API con PostgreSQL, completa `DATABASE_URL` en `.env` y ejecuta desde la raíz:
 

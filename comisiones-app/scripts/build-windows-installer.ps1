@@ -10,7 +10,7 @@ try {
 
     Push-Location (Join-Path $repositoryRoot 'apps\desktop\src-tauri')
     try {
-        cargo tauri build
+        cargo tauri build --config tauri.bundle.conf.json
         if ($LASTEXITCODE -ne 0) {
             throw 'No se pudo generar el instalador MSI/NSIS.'
         }
