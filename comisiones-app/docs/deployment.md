@@ -25,11 +25,55 @@ Los artefactos quedan en `target\release\bundle\msi` y `target\release\bundle\ns
 2. Instala ServiTec y abre la aplicación. En el primer inicio selecciona **Configurar como anfitrión**. Si Windows no permite escribir en `%ProgramData%` o registrar el servicio, vuelve a ejecutar ServiTec como administrador.
 3. Indica host/puerto PostgreSQL, nombre de la base y credenciales. La cuenta necesita `CREATEDB` si la base no existe y permisos para aplicar migraciones; una base existente nunca se elimina ni se recrea. Si la cuenta no puede crear bases, pide al administrador PostgreSQL que la cree y asigne los permisos requeridos, y vuelve a probar.
 4. Define la dirección de escucha de la API, normalmente `0.0.0.0:8080` en una LAN privada. El asistente prueba PostgreSQL, crea la base solo si falta, aplica migraciones, crea el administrador inicial y registra/inicia el servicio. Usa una contraseña inicial única de al menos 12 caracteres.
-5. Permite el puerto de API elegido en el firewall **solo para el perfil/red privada y los equipos necesarios**. No abras el puerto PostgreSQL. El asistente muestra la URL que deben usar las estaciones; comprueba `http://<anfitrión>:8080/api/v1/health` desde otro equipo.
+5. Permite el puerto de API elegido en el firewall **solo para el perfil/red privada y los equipos necesarios**; el script `scripts\configurar-firewall.ps1` descrito en la sección siguiente lo hace por ti. No abras el puerto PostgreSQL. El asistente muestra la URL que deben usar las estaciones; comprueba `http://<anfitrión>:8080/api/v1/health` desde otro equipo.
 
 En la pantalla de acceso del anfitrión puedes consultar estado, iniciar, detener, reiniciar o quitar el servicio. Quitar el servicio no elimina la configuración cifrada ni la base de datos. Administrar el servicio puede requerir permisos de administrador.
 
 No expongas HTTP directamente a Internet ni a redes no confiables. Para esos casos publica la API detrás de TLS, configura certificados y limita el firewall; la conexión PostgreSQL debe seguir accesible únicamente desde el anfitrión.
+
+## Firewall y acceso desde las estaciones
+
+La aplicación no crea reglas de firewall por sí sola. En el equipo anfitrión, ejecuta desde la carpeta `comisiones-app` del repositorio:
+
+```powershell
+.\scripts\configurar-firewall.ps1
+```
+
+El script solicita elevación (UAC) si no se ejecuta como administrador, crea una regla de entrada TCP para el puerto de la API (por defecto `8080`) limitada al perfil de red **Privado** y muestra las direcciones IP locales con la URL que deben usar las estaciones (si aparecen adaptadores virtuales como VirtualBox o Hyper-V, usa la IP de la interfaz de tu red local). Si la regla ya existe, la reemplaza.
+
+Parámetros opcionales:
+
+| Parámetro | Uso |
+|---|---|
+| `-Port 8090` | Cambia el puerto de la regla (debe coincidir con la dirección de escucha configurada en el anfitrión). |
+| `-RemoteAddress 192.168.0.0/24` | Restringe el acceso a una IP o subred concreta de estaciones. |
+| `-PrivateInterface "Wi-Fi"` | Cambia esa interfaz de red al perfil Privado antes de crear la regla. |
+| `-FirewallProfile Public` | Aplica la regla al perfil Público; si la red es pública, combínalo con `-RemoteAddress` para limitar el origen. |
+| `-Remove` | Elimina la regla de firewall. |
+
+Equivalente manual desde PowerShell como administrador:
+
+```powershell
+Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
+
+New-NetFirewallRule -DisplayName "ServiTec API (TCP 8080)" `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8080 -Profile Private
+```
+
+Verificación:
+
+```powershell
+# En el anfitrión: la regla existe y el servidor escucha en todas las interfaces (0.0.0.0:8080)
+netsh advfirewall firewall show rule name="ServiTec API (TCP 8080)"
+netstat -ano | findstr :8080
+```
+
+```powershell
+# Desde la estación: debe responder True y cargar el JSON de /api/v1/health
+Test-NetConnection 192.168.0.194 -Port 8080
+```
+
+Si la estación muestra **«El servidor no respondió en 15 segundos»**, es el tiempo de espera del cliente al no poder alcanzar la API: revisa en este orden que el servicio `ServiTecServer` esté iniciado, que la regla de firewall exista, que la red del anfitrión esté en perfil Privado y que la URL de la estación use la IP del anfitrión (`127.0.0.1` solo apunta al propio equipo). Si desde la estación el `ping` al anfitrión falla, los equipos no están en la misma red o la red inalámbrica aísla clientes. Si el ping funciona pero el puerto no responde, además del Firewall de Windows revisa el firewall de un antivirus de terceros (por ejemplo Bitdefender): permite `servitec-server.exe` como conexión entrante en la red privada.
 
 ## Configurar las estaciones
 

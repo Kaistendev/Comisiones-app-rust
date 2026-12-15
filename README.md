@@ -155,7 +155,7 @@ comisiones-app/
 │   ├── contracts/              # DTOs y enums compartidos
 │   └── money/                  # Redondeo y reparto monetario exacto
 ├── migrations/                 # Esquema PostgreSQL versionado
-├── scripts/                    # Build, ejecución local, backup y restore
+├── scripts/                    # Build, firewall, ejecución local, backup y restore
 ├── docs/                       # Documentación de despliegue
 └── requisitos_servitec_cliente_servidor.md  # SRS (fuente de verdad funcional)
 ```
@@ -183,6 +183,8 @@ comisiones-app/
 ---
 
 ## Puesta en marcha (desarrollo)
+
+> Los comandos de esta sección se ejecutan desde la carpeta `comisiones-app` del repositorio.
 
 ### 1. Preparar PostgreSQL y el entorno
 
@@ -247,7 +249,8 @@ Invoke-RestMethod http://127.0.0.1:8080/api/v1/health
 2. Abre ServiTec y elige **Configurar como anfitrión**.
 3. Indica host, puerto, base de datos y credenciales de PostgreSQL.
 4. Define la dirección de escucha de la API (por ejemplo, `0.0.0.0:8080` en una LAN privada).
-5. Crea la contraseña del administrador inicial (mínimo 12 caracteres).
+5. Permite el puerto en el Firewall de Windows ejecutando `.\scripts\configurar-firewall.ps1` desde `comisiones-app` (solicita permisos de administrador y crea la regla de entrada TCP 8080 para el perfil Privado).
+6. Crea la contraseña del administrador inicial (mínimo 12 caracteres).
 
 El asistente prueba la conexión, **crea la base solo si no existe**, aplica migraciones, crea el administrador y registra e inicia el servicio de Windows.
 
@@ -269,9 +272,17 @@ Desde la pantalla de acceso del anfitrión puedes consultar el estado del servic
 
 ### Seguridad de red
 
+- Ejecuta `.\scripts\configurar-firewall.ps1` en el anfitrión para crear la regla de entrada de la API (por defecto TCP 8080, perfil Privado). Acepta `-Port`, `-RemoteAddress 192.168.0.0/24`, `-PrivateInterface "Wi-Fi"` y `-Remove`.
 - Abre el puerto de la API **solo en el perfil de red privada** y para los equipos necesarios.
 - **No abras el puerto de PostgreSQL** a las estaciones.
 - No expongas HTTP directamente a Internet: usa TLS y un proxy inverso si necesitas acceso remoto.
+
+### Si la estación no conecta
+
+- El mensaje **«El servidor no respondió en 15 segundos»** es el tiempo de espera del cliente: la API no es alcanzable.
+- En el anfitrión comprueba que el servicio está escuchando (`netstat -ano | findstr :8080`) y que la regla existe (`netsh advfirewall firewall show rule name="ServiTec API (TCP 8080)"`).
+- Desde la estación ejecuta `Test-NetConnection <IP-del-anfitrión> -Port 8080`. Si el `ping` funciona pero el puerto no responde, el bloqueo es del Firewall de Windows o de un antivirus con firewall propio (por ejemplo, Bitdefender: permite `servitec-server.exe` en la red privada). Si el `ping` también falla, ambos equipos no están en la misma red o la red aísla clientes.
+- En la estación la URL debe usar la IP del anfitrión; `127.0.0.1` solo apunta al propio equipo. Guía completa en [`docs/deployment.md`](comisiones-app/docs/deployment.md#firewall-y-acceso-desde-las-estaciones).
 
 ---
 
@@ -463,8 +474,8 @@ La restauración exige una base **vacía** y rechaza destinos con tablas de usua
 
 | Documento | Contenido |
 |---|---|
-| [`docs/deployment.md`](docs/deployment.md) | Arquitectura, configuración del anfitrión, estaciones, actualización, recuperación y respaldos. |
-| [`requisitos_servitec_cliente_servidor.md`](requisitos_servitec_cliente_servidor.md) | Especificación de requisitos (SRS): alcance, módulos, reglas de negocio y modelo de datos. |
+| [`docs/deployment.md`](comisiones-app/docs/deployment.md) | Arquitectura, configuración del anfitrión, estaciones, firewall, actualización, recuperación y respaldos. |
+| [`requisitos_servitec_cliente_servidor.md`](comisiones-app/requisitos_servitec_cliente_servidor.md) | Especificación de requisitos (SRS): alcance, módulos, reglas de negocio y modelo de datos. |
 
 ---
 
